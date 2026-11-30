@@ -871,6 +871,16 @@ button.pd-sz:hover{box-shadow:0 0 0 3px rgba(15,49,146,.12)}
   .pt-tile b.ps-big{font-size:clamp(17px,1.65vw,23px);white-space:nowrap;letter-spacing:-.3px}
   @media (max-width:760px){.pt-tile b.ps-big{font-size:18px}}
   .px-card .px-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.px-tpl{font-size:13px;color:var(--muted,#64748B);flex:1;min-width:160px}.px-tpl b{color:#1E293B}
+  .nt-wrap{position:relative;flex:none}.nt-bell{position:relative;width:38px;height:38px;border-radius:999px;border:1px solid #C8D0E0;background:#fff;color:#0F3192;display:grid;place-items:center;cursor:pointer}
+  .nt-bell:hover{background:#EEF2FB}.nt-bell svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .nt-badge{position:absolute;top:-5px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#DC2626;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;border:2px solid #fff;box-sizing:border-box}.nt-badge.ok{background:#F26B21}
+  .nt-pop{position:absolute;right:0;top:calc(100% + 8px);width:380px;max-width:calc(100vw - 24px);background:#fff;border:1px solid #E2E8F0;border-radius:16px;box-shadow:0 18px 40px rgba(15,23,42,.2);z-index:80;overflow:hidden}
+  .nt-h{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #EEF2F6}.nt-h b{color:#0F3192}
+  .nt-list{max-height:60vh;overflow:auto;padding:6px}.nt-it{display:flex;gap:10px;width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:10px;cursor:pointer;font:inherit;color:#1E293B;border-left:3px solid transparent}
+  .nt-it:hover{background:#F4F6FB}.nt-it.od{border-left-color:#DC2626;background:#FEF2F2}.nt-it b{display:block;font-size:13.5px}.nt-it small{display:block;color:#64748B;font-size:12px;margin-top:2px}.nt-it.od small{color:#B91C1C}.nt-ic{font-size:17px;line-height:1.2}
+  .nt-empty{padding:22px 12px;text-align:center;color:#64748B;font-size:13px}.nt-f{display:flex;gap:8px;padding:10px 14px;border-top:1px solid #EEF2F6;background:#F8FAFC}
+  .data-chip+.nt-wrap{margin-left:8px}
+  @media (max-width:760px){.nt-bell{width:34px;height:34px}.nt-pop{position:fixed;left:12px;right:12px;top:64px;width:auto}}
 </style>
 </head>
 <body>
@@ -884,6 +894,7 @@ button.pd-sz:hover{box-shadow:0 0 0 3px rgba(15,49,146,.12)}
       <span class="app">Integrated Hub<small>Jateng 01 · Regional 3</small></span>
       <button class="onl-chip" id="onlineChip" type="button" hidden></button>
       <span class="data-chip" id="sideFoot"></span>
+      <div class="nt-wrap" id="ntWrap" hidden><button class="nt-bell" id="ntBell" type="button" aria-label="Notifikasi" title="Notifikasi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="nt-badge" id="ntBadge" hidden></span></button><div class="nt-pop" id="ntPop" hidden></div></div>
     </div>
     <nav class="nav" id="nav" aria-label="Menu"></nav>
   </div>
@@ -2021,6 +2032,44 @@ document.addEventListener('toggle', e => { const d = e.target; if (!d.classList 
 const chipsML = (attr, list, cur) => { const C = ML(cur); return `<div class="seg mchips" role="group"><button ${attr}="" class="${!C.length ? 'on' : ''}">Semua</button>${list.map(c => `<button ${attr}="${esc(c)}" class="${C.includes(String(c)) ? 'on' : ''}">${C.includes(String(c)) ? '☑' : '☐'} ${esc(c)}</button>`).join('')}</div>`; };
 const toggleML = (cur, v) => { if (v === '') return []; const C = ML(cur); return C.includes(v) ? C.filter(x => x !== v) : [...C, v]; };
 
+/* ================= notifikasi (lonceng kanan atas) =================
+   akun toko: task toko itu yang belum dicentang selesai (+ approval yang diminta revisi).
+   akun BM/admin: task overdue yang masih ada toko belum selesai + approval menunggu keputusan. */
+function ntItems() {
+  const H = App.hub, me = App.user || {}; if (!H || !me.role) return null;
+  const today = todayISO(), st = me.role === 'toko' ? me.store : '', out = [];
+  for (const t of H.task || []) { const S = taskState(t, today);
+    if (st) { if (!S.targets.includes(st) || (t.done && t.done[st])) continue;
+      const od = t.deadline && t.deadline < today; out.push({ k: 'task', od, sort: (od ? '0' : '1') + (t.deadline || '9999'), t: t.title, ic: PRIO[t.prio] || '📌', sub: [t.pic ? 'PIC ' + t.pic : '', t.deadline ? (od ? `terlambat ${dayDiff(t.deadline, today)} hari (deadline ${fmtDateS(t.deadline)})` : S.left === 0 ? 'deadline hari ini' : `deadline ${fmtDateS(t.deadline)} · ${S.left} hari lagi`) : 'tanpa deadline'].filter(Boolean).join(' · ') }); }
+    else if (S.st === 'Overdue' && S.miss.length) out.push({ k: 'task', od: true, sort: '0' + t.deadline, t: t.title, ic: PRIO[t.prio] || '📌', sub: `terlambat ${dayDiff(t.deadline, today)} hari · ${S.miss.length} toko belum: ${S.miss.slice(0, 4).map(hubName).join(', ')}${S.miss.length > 4 ? ', …' : ''}` }); }
+  for (const a of H.approval || []) {
+    if (st ? (a.store === st && a.status === 'Revisi') : (App.admin && ['Menunggu', 'Proses Review'].includes(a.status)))
+      out.push({ k: 'approval', od: a.status === 'Revisi', sort: '2' + (a.created || ''), t: a.jenis || 'Pengajuan', ic: (APST[a.status] || ['📝'])[0], sub: (st ? 'Approval perlu revisi' : hubName(a.store) + ' · ' + a.status) + (a.remarks ? ' · ' + a.remarks : '') }); }
+  return out.sort((a, b) => a.sort.localeCompare(b.sort));
+}
+function ntRender() {
+  const w = $('#ntWrap'); if (!w) return; const me = App.user || {};
+  if (!me.role) { w.hidden = true; return; } w.hidden = false;
+  const L = ntItems(), b = $('#ntBadge'), nOd = L ? L.filter(x => x.od).length : 0;
+  if (b) { b.hidden = !L || !L.length; b.textContent = L && L.length > 99 ? '99+' : L ? L.length : ''; b.classList.toggle('ok', !!L && !nOd); }
+  const pop = $('#ntPop'); if (!pop || pop.hidden) return;
+  const head = me.role === 'toko' ? `Tagihan ${esc(hubName(me.store) || me.store)}` : 'Perlu perhatian';
+  pop.innerHTML = `<div class="nt-h"><b>🔔 ${head}</b><span class="small muted">${L ? (L.length ? `${L.length} item${nOd ? ' · ' + nOd + ' terlambat' : ''}` : 'tidak ada') : 'memuat…'}</span></div>
+    <div class="nt-list">${!L ? '<div class="nt-empty"><span class="spin"></span> Memuat task…</div>' : L.length ? L.slice(0, 40).map(x => `<button class="nt-it ${x.od ? 'od' : ''}" data-ntgo="${x.k}"><span class="nt-ic">${x.ic}</span><span><b>${esc(x.t)}</b><small>${esc(x.sub)}</small></span></button>`).join('') : '<div class="nt-empty">🎉 Semua task sudah selesai. Tidak ada tagihan.</div>'}</div>
+    <div class="nt-f"><button class="btn sm" data-ntgo="task">Buka menu Task</button>${L && L.some(x => x.k === 'approval') ? '<button class="btn sm" data-ntgo="approval">Buka Approval</button>' : ''}</div>`;
+}
+async function ntLoad(force) {
+  if (!App.user || App._ntBusy) return; App._ntBusy = true;
+  try { if (force || !App.hub) { if (force && App.hub && isOps(App.page)) { /* jangan ganti data saat sedang mengedit di menu ops */ } else await loadHub(force); } } catch (e) { }
+  App._ntBusy = false; ntRender();
+}
+document.addEventListener('click', e => {
+  const t = e.target; if (!t || !t.closest) return;
+  if (t.closest('#ntBell')) { const p = $('#ntPop'); p.hidden = !p.hidden; if (!p.hidden) { ntRender(); ntLoad(Date.now() - Date.parse(App.hubAt || 0) > 120000); } return; }
+  const g = t.closest('[data-ntgo]'); if (g) { $('#ntPop').hidden = true; openMenu(g.dataset.ntgo === 'approval' ? 'ops_approval' : 'ops_task'); return; }
+  const p = $('#ntPop'); if (p && !p.hidden && !t.closest('#ntWrap')) p.hidden = true;
+});
+setInterval(() => { if (App.user && document.visibilityState === 'visible') ntLoad(true); }, 5 * 60 * 1000);
 /* ================= shell ================= */
 const ICON = {
   area: '<path d="M3 20h18M5 20V10m5 10V4m5 16v-7m5 7V8"/>',
@@ -2118,6 +2167,7 @@ function renderNav() {
   const L = App.lastDate;
   const RL = repLast();
   $('#sideFoot').innerHTML = (App.ui.scopeLocked ? `<span class="small" style="font-weight:700;color:var(--navy)">🏬 ${esc(App.ui.scope)}</span>` : '') + `<button id="scopeBtn" class="sc" ${App.ui.scopeLocked || App.page === 'home' || isOps(App.page) ? 'hidden ' : ''}title="Ganti mode tampilan">${App.ui.scope ? '🏬 <span class="scn">' + esc(sName(App.ui.scope)) + '</span><span class="scc">' + esc(App.ui.scope) + '</span>' : '🏢 Branch'} ▾</button><span class="dinfo">${App.page === 'home' || isOps(App.page) ? esc(App.user ? App.user.name : '') : (App.ui.scope ? '' : storeCodes().length + ' site · ') + 'data s/d ' + (RL ? fmtDate(RL) : '–')}</span><button id="reloadBtn" title="Muat ulang data" aria-label="Muat ulang">⟳<span class="t"> Muat ulang</span></button>${App.admin && App.pendingUsers ? `<button id="bellBtn" class="og" title="${App.pendingUsers} pendaftaran akun menunggu persetujuan" style="background:#C0392B">🔔 ${App.pendingUsers}</button>` : ''}<button id="logoutBtn" class="og" title="${esc(App.user ? App.user.name + ' (' + App.user.u + ')' : '')} — keluar">Keluar</button>`;
+  ntRender(); if (App.user && !App.hub && !App._ntBusy && !App._ntTried) { App._ntTried = true; setTimeout(() => ntLoad(false), 1500); }
 }
 function renderPeriod() {
   const box = $('#periodBox');

@@ -1872,6 +1872,10 @@ const KAT_STORES = {
   '7047': ['A. Yani', 'Magelang', 'Kedu & Kebumen', '81120041696'], '2259': ['MT Haryono', 'Temanggung', 'Kedu & Kebumen', '0811-2020-6182'],
   '7017': ['Ahmad Dahlan', 'Purworejo', 'Kedu & Kebumen', '081120009517'], '2152': ['Pemuda', 'Kebumen', 'Kedu & Kebumen', '6281122203018']
 };
+/* toko yang kodenya belum tercatat di atas: dikenali dari nama toko di data stok. Kolom ke-5 (opsional) = link Google Maps */
+const KAT_STORES_BY_NAME = [
+  [/seturan/i, ['Seturan', 'Sleman', 'Yogyakarta', '+62 811-2191-1006', 'https://maps.app.goo.gl/TUavwTuMZ55iiH3WA']]
+];
 /* promo khusus Factory Store & Bazaar: artikel DCNP = beli 1 diskon 30%, beli 2 diskon 50%; SMDS tetap sesuai list */
 const KAT_SP = { label: 'Beli 1 diskon 30%, Beli 2 diskon 50%', d1: 30, d2: 50 }, KAT_SP_CODES = ['2494'];
 const KAT_REGIONS = ['Yogyakarta', 'Solo Raya', 'Kedu & Kebumen', 'Bazaar', 'Lainnya'];
@@ -1881,9 +1885,10 @@ const katSizeKey = s => { const u = String(s).toUpperCase(); if (u === 'NOS' || 
 const katSortSizes = a => a.slice().sort((x, y) => { const p = katSizeKey(x), q = katSizeKey(y); return p[0] - q[0] || p[1] - q[1] || x.localeCompare(y); });
 const titleCaseKat = s => String(s || '').toLowerCase().replace(/(^|[\s(/-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
 function katStoreOf(c) {
-  const sp = KAT_SP_CODES.includes(c) || sType(c) === 'bz', K = KAT_STORES[c];
-  if (K) return Object.assign({ code: c, name: K[0], city: K[1], region: K[2], wa: katWa(K[3]) }, sp ? { sp: 1 } : {});
   const raw = String((App.stores[c] || {}).name || sName(c) || c);
+  const sp = KAT_SP_CODES.includes(c) || sType(c) === 'bz';
+  const K = KAT_STORES[c] || ((KAT_STORES_BY_NAME.find(x => x[0].test(raw)) || [])[1]);
+  if (K) return Object.assign({ code: c, name: K[0], city: K[1], region: K[2], wa: katWa(K[3]) }, K[4] ? { maps: K[4] } : {}, sp ? { sp: 1 } : {});
   if (sType(c) === 'bz') {
     /* nama bazaar untuk customer tanpa istilah internal (BAZ, JATENG01) */
     const place = titleCaseKat(raw.replace(/\bBAZ(AAR)?\b/ig, '').replace(/\bJATENG\s*\d+\b/ig, '').replace(/\bEIGER\b/ig, '').replace(/\s+/g, ' ').trim());
@@ -1891,13 +1896,17 @@ function katStoreOf(c) {
   }
   return Object.assign({ code: c, name: shortName(raw), city: '', region: 'Lainnya', wa: '' }, sp ? { sp: 1 } : {});
 }
+/* toko yang ditampilkan di katalog (diatur admin di kartu Katalog Produk, disimpan di server) */
+const katCodes = () => storeCodes().filter(c => App.stock[c] && App.stock[c].items);
+const katShown = c => { const C = App.katCfg || {}; if (C.noBz && sType(c) === 'bz') return false; return !(C.ex || []).includes(c); };
+async function katCfgLoad() { const r = await api('katInfo'); App.katInfo = r.info || null; App.katRepo = r.repo || ''; App.katToken = !!r.token; App.katCfg = r.cfg || { ex: [], noBz: false }; return r; }
 const katNonSale = it => /^(paper bag|shopping bag|drawstring)\b/i.test(it.n || '') || /^ZFCB$/i.test(it.pt || '');
 function katalogBuild() {
   const M = App.mst;
   if (!M || M.status !== 'ok' || !M.master || !M.master.items) throw new Error('Master artikel belum termuat. Upload Master Artikel di Kelola data atau tekan Muat ulang.');
   const MI = M.master.items, PI = (M.promo && M.promo.items) || {}, PH = M.photo || {};
-  const codes = storeCodes().filter(c => App.stock[c] && App.stock[c].items);
-  if (!codes.length) throw new Error('Belum ada data stok. Upload Export by Bin dulu.');
+  const codes = katCodes().filter(katShown);
+  if (!codes.length) throw new Error(katCodes().length ? 'Semua toko disembunyikan di pengaturan katalog. Centang minimal satu toko.' : 'Belum ada data stok. Upload Export by Bin dulu.');
   const agg = new Map(), artBy = new Map(), ex = { nomaster: 0, zero: 0, nonsale: 0 }, used = new Set();
   let stockDate = '';
   for (const c of codes) {
@@ -1955,6 +1964,7 @@ async function katalogPublish(say) {
   say = say || (m => { const el = $('#katMsg'); if (el) el.textContent = m; });
   if (!Object.keys(App.stock || {}).length || !App.stockLoaded) { say('Katalog: memuat data stok…'); await loadStock(); }
   if (App.mst.status !== 'ok') { say('Katalog: memuat master artikel, foto & promo…'); await loadMaster(true); }
+  if (!App.katCfg) { say('Katalog: memuat pengaturan toko…'); await katCfgLoad(); }
   say('Katalog: menyusun produk…');
   const { katalog, stats } = katalogBuild();
   say(`Katalog: menerbitkan ${fmtN(stats.products)} produk di ${stats.stores} toko…`);
@@ -1965,8 +1975,30 @@ async function katalogPublish(say) {
 const katAutoOn = () => { try { return localStorage.getItem('hub_kat_auto') !== '0'; } catch (e) { return true; } };
 async function katInfoLoad() {
   const el = $('#katInfo'); if (!el) return;
-  try { const r = await api('katInfo'); App.katInfo = r.info || null; App.katRepo = r.repo || ''; App.katToken = !!r.token; } catch (e) { App.katInfoErr = errMsg(e); }
+  try { await katCfgLoad(); } catch (e) { App.katInfoErr = errMsg(e); }
   katInfoPaint();
+  try { if (!App.stockLoaded) await loadStock(); } catch (e) { }
+  katStoresPaint();
+}
+function katStoresPaint() {
+  const el = $('#katStores'); if (!el) return;
+  const C = App.katCfg || { ex: [], noBz: false }, codes = katCodes();
+  if (!codes.length) { el.innerHTML = '<p class="small muted" style="margin:6px 0 0">Daftar toko muncul setelah data stok termuat.</p>'; return; }
+  const rows = codes.map(c => ({ c, s: katStoreOf(c), bz: sType(c) === 'bz' })).sort((a, b) => KAT_REGIONS.indexOf(a.s.region) - KAT_REGIONS.indexOf(b.s.region) || a.s.name.localeCompare(b.s.name));
+  const on = rows.filter(r => katShown(r.c)).length;
+  const sum = $('#katStSum'); if (sum) sum.textContent = `${on} dari ${rows.length} toko tampil`;
+  el.innerHTML = `<label class="small" style="display:flex;align-items:center;gap:8px;margin:10px 0;font-weight:700"><input type="checkbox" data-katnobz="1" ${C.noBz ? 'checked' : ''}> Sembunyikan semua bazaar (termasuk bazaar baru)</label>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px">${rows.map(r => {
+      const off = C.noBz && r.bz;
+      return `<label class="small" style="display:flex;align-items:center;gap:8px;${off ? 'opacity:.5' : ''}"><input type="checkbox" data-katst="${esc(r.c)}" ${katShown(r.c) ? 'checked' : ''} ${off ? 'disabled' : ''}> <span><b>${esc(r.s.name)}</b> <span class="muted">${esc(r.c)}${r.s.city ? ' · ' + esc(r.s.city) : ''}${r.s.wa ? '' : ' · tanpa WA'}</span></span></label>`;
+    }).join('')}</div>
+    <p class="small muted" style="margin:10px 0 0">Perubahan tersimpan otomatis. Klik <b>Terbitkan katalog sekarang</b> supaya langsung berlaku di halaman customer.</p>`;
+}
+async function katCfgSave(C) {
+  App.katCfg = C; katStoresPaint();
+  try { const r = await apiPost({ a: 'katCfg', ex: C.ex, noBz: C.noBz }); App.katCfg = r.cfg || C; toast('Pengaturan toko katalog tersimpan'); }
+  catch (e) { toast('Gagal menyimpan pengaturan: ' + errMsg(e), 5000); }
+  katStoresPaint();
 }
 function katInfoPaint() {
   const el = $('#katInfo'); if (!el) return;
@@ -1985,6 +2017,7 @@ function katalogCard() {
   setTimeout(katInfoLoad, 0);
   return `<section class="card" id="katCard"><div class="card-h"><h3>Katalog Produk untuk customer</h3><p class="small muted">Dibuat otomatis dari Export by Bin, Master Artikel, Master Foto &amp; List Artikel Promo yang diupload di sini. Banner promo tetap diatur di admin katalog.</p></div>
     <div id="katInfo"><p class="small muted" style="margin:0">Memuat status katalog…</p></div>
+    <details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:700">Toko yang ditampilkan di katalog <span class="muted" id="katStSum"></span></summary><div id="katStores"><p class="small muted" style="margin:6px 0 0">Memuat daftar toko…</p></div></details>
     <label class="small" style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" id="katAuto" ${katAutoOn() ? 'checked' : ''}> Terbitkan otomatis setiap kali Export by Bin, Master Artikel, Master Foto, atau List Promo disimpan</label>
     <div class="row-act"><button class="btn primary" id="katPubBtn">Terbitkan katalog sekarang</button><a class="btn" href="${KAT_URL}" target="_blank" rel="noopener">Buka katalog</a><a class="btn" href="${KAT_URL}admin.html" target="_blank" rel="noopener">Atur banner</a><span id="katMsg" class="small muted"></span></div>
   </section>`;
@@ -7933,6 +7966,12 @@ document.addEventListener('click', async e => {
   }
   if (t.id === 'addStore') { const c = ($('#newCode').value || '').trim(), n = ($('#newName').value || '').trim(); if (!/^[0-9A-Za-z]{3,8}$/.test(c)) { toast('Isi kode site yang valid'); return; } if (App.stores[c]) { toast('Kode ' + c + ' sudah ada di daftar'); return; } try { await apiPost({ a: 'storeAdd', code: c, name: n }); await loadAll(); toast('Toko ' + c + ' ditambahkan'); render(); } catch (er) { toast('Gagal: ' + errMsg(er)); } return; }
   const rms = t.closest('[data-rmstore]'); if (rms) { const c = rms.dataset.rmstore; if (!confirm(`Hapus ${c} - ${sName(c)} dari daftar toko area? Data penjualannya tidak ikut terhapus.`)) return; try { await apiPost({ a: 'storeRemove', code: c }); await loadAll(); toast('Dihapus dari daftar'); render(); } catch (er) { toast('Gagal: ' + errMsg(er)); } return; }
+  if (t.dataset && (t.dataset.katst || t.dataset.katnobz)) {
+    const C = Object.assign({ ex: [], noBz: false }, App.katCfg || {}); C.ex = (C.ex || []).slice();
+    if (t.dataset.katnobz) C.noBz = t.checked;
+    else { const c = t.dataset.katst; C.ex = C.ex.filter(x => x !== c); if (!t.checked) C.ex.push(c); }
+    katCfgSave(C); return;
+  }
   if (t.id === 'katAuto') { try { localStorage.setItem('hub_kat_auto', t.checked ? '1' : '0'); } catch (er) { } toast(t.checked ? 'Katalog akan terbit otomatis setiap upload' : 'Terbit otomatis dimatikan'); return; }
   if (t.id === 'katPubBtn') {
     t.disabled = true;

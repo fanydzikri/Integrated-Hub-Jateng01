@@ -1076,6 +1076,8 @@ body.shot.sb-on .shell{margin-left:0}
   .bnav button.on svg{background:var(--navy-tint);border-radius:10px;padding:3px 10px;box-sizing:content-box}
   footer{display:none}
 }
+.heat-wrap{overflow-x:auto}.heat-wrap .heat{width:100%;table-layout:fixed;min-width:560px}.heat-wrap .heat th:first-child{width:64px}.heat-wrap .heat td{width:auto;height:30px}
+@media (max-width:640px){.heat-wrap .heat th:first-child{width:52px}.heat-wrap .heat td{height:26px}}
 </style>
 </head>
 <body>
@@ -3065,9 +3067,12 @@ function pageTrend(view) {
       <section class="card"><div class="card-h"><h3>Rata-rata per hari</h3><p class="small muted">per hari yang ada datanya</p></div><div class="chart-box"><canvas id="cDow"></canvas></div></section>
     </div>
     <section class="card"><div class="card-h"><h3>Peta keramaian (rata-rata transaksi per hari, per jam)</h3><p class="small muted">makin gelap makin ramai</p></div>
-      <div style="overflow-x:auto"><table class="heat"><thead><tr><th></th>${hours.map(h => `<th>${pad(h)}</th>`).join('')}</tr></thead><tbody>
-      ${DOW_ORDER.map(w => `<tr><th class="d">${DOW[w]}</th>${hours.map(h => { const v = (HM.get(w + '|' + h) || 0) / (dCount.get(w) || 1); const a = hmMax ? v / hmMax : 0; return `<td title="${DOW[w]} ${pad(h)}.00: ${fmtX(v, 1)} trx/hari" style="background:rgba(15,49,146,${(a * .9).toFixed(2)});color:${a > .5 ? '#fff' : 'var(--ink)'}">${v ? fmtX(v, v < 10 ? 1 : 0) : ''}</td>`; }).join('')}</tr>`).join('')}
-      </tbody></table></div></section>
+      ${(() => { const hv = (w, h) => (HM.get(w + '|' + h) || 0) / (dCount.get(w) || 1);
+        const dz = DOW_ORDER.filter(w => hours.some(h => hv(w, h) > 0)), hz = hours.filter(h => dz.some(w => hv(w, h) > 0));
+        const skip = DOW_ORDER.filter(w => !dz.includes(w)).map(w => DOW[w]);
+        return `<div class="heat-wrap"><table class="heat"><thead><tr><th></th>${hz.map(h => `<th>${pad(h)}</th>`).join('')}</tr></thead><tbody>
+      ${dz.map(w => `<tr><th class="d">${DOW[w]}</th>${hz.map(h => { const v = hv(w, h); const a = hmMax ? v / hmMax : 0; return `<td title="${DOW[w]} ${pad(h)}.00: ${fmtX(v, 1)} trx/hari" style="background:rgba(15,49,146,${(a * .9).toFixed(2)});color:${a > .5 ? '#fff' : 'var(--ink)'}">${v ? fmtX(v, v < 10 ? 1 : 0) : ''}</td>`; }).join('')}</tr>`).join('')}
+      </tbody></table></div>${skip.length ? `<p class="small muted" style="margin:6px 0 0">${esc(skip.join(' & '))}: belum ada transaksi di periode ini.</p>` : ''}`; })()}</section>
     <section class="card"><div class="card-h"><h3>UPT & basket size harian${st ? ' · ' + esc(sName(st)) : ' · semua toko'}</h3><p class="small muted">pilih toko di atas untuk melihat per toko</p></div><div class="chart-box"><canvas id="cUpt"></canvas></div></section>
     <section class="card"><div class="card-h"><h3>Per toko</h3><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><p class="small muted" style="margin:0">klik toko untuk melihat grafiknya</p><button class="btn sm" id="trXls">Download Excel</button></div></div><div id="tdT"></div></section>
   </div>`;

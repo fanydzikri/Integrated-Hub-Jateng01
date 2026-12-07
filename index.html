@@ -1078,6 +1078,16 @@ body.shot.sb-on .shell{margin-left:0}
 }
 .heat-wrap{overflow-x:auto}.heat-wrap .heat{width:100%;table-layout:fixed;min-width:560px}.heat-wrap .heat th:first-child{width:64px}.heat-wrap .heat td{width:auto;height:30px}
 @media (max-width:640px){.heat-wrap .heat th:first-child{width:52px}.heat-wrap .heat td{height:26px}}
+  .tf-min{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);font-weight:600;white-space:nowrap}.tf-min .inp{width:72px;text-align:right;padding:7px 8px}
+  .tf-active{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#EEF2FA;border:1px solid #D4DEF0;border-radius:12px;padding:10px 14px;font-size:13.5px;color:var(--navy-ink)}.tf-active .btn{margin-left:auto}
+  .rt-list{display:flex;flex-direction:column}.rt-row{display:grid;grid-template-columns:220px 1fr;gap:14px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}.rt-row:first-child{border-top:0;padding-top:2px}
+  .rt-from b{display:block;font-size:14px;color:var(--navy-ink)}.rt-from small{color:var(--muted);font-size:12px}
+  .rt-to{display:flex;flex-wrap:wrap;gap:6px}
+  .rt-chip{all:unset;box-sizing:border-box;position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;padding:6px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer;font-size:12.5px;color:var(--ink)}
+  .rt-chip:hover{border-color:#9DB2D6;background:#F7F9FD}.rt-chip.on{border-color:var(--navy);background:#EEF2FA}
+  .rt-chip b{color:var(--navy);font-size:12.5px;white-space:nowrap}.rt-chip .rt-n{white-space:nowrap}
+  .rt-chip i{position:absolute;left:0;bottom:0;height:3px;background:var(--orange);border-radius:0 3px 0 0}
+  @media (max-width:640px){.rt-row{grid-template-columns:1fr;gap:6px}.tf-min{width:100%}}
 </style>
 </head>
 <body>
@@ -4052,26 +4062,42 @@ function pageTransfer(view) {
   let all = transfers().filter(r => (typeOk(r.from) || typeOk(r.to)));
   if (sc) all = all.filter(r => r.from === sc || r.to === sc);
   const c3s = [...new Set(all.map(r => r.c3))].sort();
-  let rows = all.filter(r => (!st || (dir === 'out' ? r.from === st : dir === 'in' ? r.to === st : (r.from === st || r.to === st))) && inML(U.tfC3, r.c3) && (!stPick().length || (typeOk(r.from) && typeOk(r.to))));
+  const rows0 = all.filter(r => (!st || (dir === 'out' ? r.from === st : dir === 'in' ? r.to === st : (r.from === st || r.to === st))) && (!stPick().length || (typeOk(r.from) && typeOk(r.to))));
+  /* minimal pcs per rute (toko A → toko B): rute yang totalnya di bawah batas tidak disarankan */
+  if (U.tfMin == null) { try { U.tfMin = +(localStorage.getItem('dash_tfMin') || 0) || 0; } catch (e) { U.tfMin = 0; } }
+  const tfMin = U.tfMin || 0, RT = new Map(); for (const r of rows0) { const k = r.from + '|' + r.to; RT.set(k, (RT.get(k) || 0) + r.qty); }
+  const drop = [...RT.entries()].filter(([, q]) => q < tfMin), dropQ = drop.reduce((a, [, q]) => a + q, 0);
+  if (U.tfTo && !(st && dir === 'out' && st === U.tfFrom)) U.tfTo = '';
+  let rows = rows0.filter(r => RT.get(r.from + '|' + r.to) >= tfMin && inML(U.tfC3, r.c3) && (!U.tfTo || r.to === U.tfTo));
   if (U.tfQ) { const q = U.tfQ.toLowerCase(); rows = rows.filter(r => (r.name + ' ' + r.art).toLowerCase().includes(q)); }
   const why = (k, cover) => k === 'DS' ? `tidak terjual ${S0.windowDays} hari` : k === 'SM' ? `stok cukup ${cover == null ? '>' : fmtX(cover, 1)} bln` : k === 'HB' ? 'stok habis' : `stok tinggal ${cover == null ? '<1' : fmtX(cover, 1)} bln`;
   const tot = rows.reduce((a, r) => { a.q += r.qty; a.arts.add(r.art); a.from.add(r.from); a.to.add(r.to); return a; }, { q: 0, arts: new Set(), from: new Set(), to: new Set() });
   const per = new Map(); for (const r of rows) { const a = per.get(r.from) || { c: r.from, outQ: 0, outN: 0, inQ: 0, inN: 0 }; a.outQ += r.qty; a.outN++; per.set(r.from, a); const b = per.get(r.to) || { c: r.to, outQ: 0, outN: 0, inQ: 0, inN: 0 }; b.inQ += r.qty; b.inN++; per.set(r.to, b); }
   const thin = codes.filter(c => (H.stores[c] || {}).days < 14);
+  /* rute kirim: per toko pengirim → daftar toko tujuan + qty */
+  const SND = new Map(); for (const r of rows) { const a = SND.get(r.from) || { from: r.from, q: 0, n: 0, d: new Map() }; a.q += r.qty; a.n++; const d = a.d.get(r.to) || { to: r.to, q: 0, n: 0 }; d.q += r.qty; d.n++; a.d.set(r.to, d); SND.set(r.from, a); }
+  const snd = [...SND.values()].sort((a, b) => b.q - a.q), nRoute = snd.reduce((a, x) => a + x.d.size, 0), qMax = Math.max(1, ...snd.flatMap(x => [...x.d.values()].map(d => d.q)));
   view.innerHTML = `<div class="stack">
     <div class="filters" style="margin:0">${stSel('tfStore', stBase(c => App.stock[c]))}
       <div class="seg" role="group" aria-label="Arah transfer"><button data-tfd="" class="${!dir ? 'on' : ''}">Semua</button><button data-tfd="out" class="${dir === 'out' ? 'on' : ''}">Kirim dari toko</button><button data-tfd="in" class="${dir === 'in' ? 'on' : ''}">Terima ke toko</button></div>
       ${msel('tfC3', 'Kategori', c3s, U.tfC3)}
+      <label class="tf-min" title="Rute (toko A → toko B) yang total kirimnya di bawah angka ini tidak disarankan">Min. kirim per rute <input id="tfMin" class="inp" type="number" min="0" step="1" inputmode="numeric" value="${tfMin}"> pcs</label>
       <input id="tfQ" class="inp" type="search" placeholder="Cari artikel" value="${esc(U.tfQ || '')}" style="flex:1 1 180px">
       <button class="btn" id="tfXls">Download Excel</button></div>
     ${thin.length ? `<div class="note">${thin.length} toko belum punya cukup data penjualan (kurang dari 14 hari), sehingga belum ikut dihitung: ${thin.slice(0, 5).map(c => esc(sName(c))).join(', ')}${thin.length > 5 ? ' +' + (thin.length - 5) : ''}.</div>` : ''}
+    ${drop.length ? `<div class="note">${fmtN(drop.length)} rute di bawah ${fmtN(tfMin)} pcs tidak disarankan (total ${fmtN(dropQ)} pcs). Ubah angka <b>Min. kirim per rute</b> untuk mengatur.</div>` : ''}
+    ${U.tfTo ? `<div class="tf-active">Rute: <b>${esc(sName(st))}</b> → <b>${esc(sName(U.tfTo))}</b> · ${fmtN(rows.reduce((a, r) => a + r.qty, 0))} pcs <button class="btn sm" data-tfroute="">✕ Lihat semua rute</button></div>` : ''}
     <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
       <div class="pt-tile"><span>Saran transfer</span><b>${fmtN(rows.length)}</b><small>baris artikel</small></div>
       <div class="pt-tile"><span>Total qty</span><b>${fmtN(tot.q)} pcs</b><small>${fmtN(tot.arts.size)} artikel</small></div>
+      <div class="pt-tile"><span>Rute kirim</span><b>${fmtN(nRoute)}</b><small>pasangan toko A → toko B${tfMin ? ' · min ' + fmtN(tfMin) + ' pcs' : ''}</small></div>
       <div class="pt-tile"><span>Toko pengirim</span><b>${fmtN(tot.from.size)}</b><small>stoknya menumpuk</small></div>
       <div class="pt-tile" style="background:#0B1B4A"><span>Toko penerima</span><b>${fmtN(tot.to.size)}</b><small>stoknya habis / menipis</small></div>
     </div>
-    <section class="card"><div class="card-h"><h3>Daftar saran transfer</h3><p class="small muted">klik baris untuk melihat stok artikel di semua toko</p></div><div id="tfT"></div>
+    ${snd.length ? `<section class="card"><div class="card-h"><h3>🚚 Rute kirim</h3><p class="small muted">toko pengirim → toko tujuan · klik tujuan untuk lihat artikelnya</p></div>
+      <div class="rt-list">${snd.map(x => `<div class="rt-row"><div class="rt-from"><b>${esc(sName(x.from))}</b><small>kirim ${fmtN(x.q)} pcs ke ${x.d.size} toko</small></div>
+        <div class="rt-to">${[...x.d.values()].sort((a, b) => b.q - a.q).map(d => `<button class="rt-chip ${U.tfTo === d.to && st === x.from ? 'on' : ''}" data-tfroute="${x.from}|${d.to}" title="${esc(sName(x.from))} → ${esc(sName(d.to))}: ${fmtN(d.q)} pcs, ${fmtN(d.n)} artikel"><span class="rt-n">→ ${esc(sName(d.to))}</span><b>${fmtN(d.q)} pcs</b><i style="width:${Math.max(6, Math.round(d.q / qMax * 100))}%"></i></button>`).join('')}</div></div>`).join('')}</div></section>` : ''}
+    <section class="card" id="tfList"><div class="card-h"><h3>Daftar saran transfer${U.tfTo ? ' · ' + esc(sName(st)) + ' → ' + esc(sName(U.tfTo)) : ''}</h3><p class="small muted">klik baris untuk melihat stok artikel di semua toko</p></div><div id="tfT"></div>
       <p class="small muted" style="margin:10px 0 0">Saran per artikel (semua size & warna). Cek size & warna yang tersedia di toko pengirim sebelum transfer. Toko penerima diprioritaskan yang penjualannya paling tinggi.</p></section>
     ${per.size > 1 ? `<section class="card"><div class="card-h"><h3>Ringkasan per toko</h3><p class="small muted">klik toko untuk filter</p></div><div id="tfPer"></div></section>` : ''}
     <p class="small muted">Cara hitung: toko penerima = artikel yang laku (rata-rata terjual ≥ 0,5 pcs/bulan) tetapi stoknya habis atau tinggal sedikit; kebutuhannya = ${S0.targetCover} bulan penjualan dikurangi stok yang ada. Toko pengirim = artikel yang stoknya menumpuk (tidak terjual ${S0.windowDays} hari atau stoknya cukup untuk berbulan-bulan); yang bisa dikirim = stok dikurangi ${S0.targetCover} bulan penjualan, sisakan 1 pcs untuk display.</p>
@@ -4085,13 +4111,21 @@ function pageTransfer(view) {
     { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
     { k: 'outQ', label: 'Kirim (pcs)', r: 1, h: r => fmtN(r.outQ) }, { k: 'outN', label: 'Artikel dikirim', r: 1, h: r => fmtN(r.outN) },
     { k: 'inQ', label: 'Terima (pcs)', r: 1, h: r => fmtN(r.inQ) }, { k: 'inN', label: 'Artikel diterima', r: 1, h: r => fmtN(r.inN) }] });
-  App.ui.tfLast = { rows, why };
+  App.ui.tfLast = { rows, why, snd };
 }
+/* Saran Transfer: rute kirim & minimal pcs per rute */
+document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-tfroute]'); if (!b) return;
+  const v = b.dataset.tfroute; if (!v) { if (App.ui.tfFrom && App.ui.tfStore === App.ui.tfFrom) { App.ui.tfStore = ''; App.ui.tfDir = ''; } App.ui.tfTo = ''; App.ui.tfFrom = ''; render(); return; }
+  const [f, t] = v.split('|'); App.ui.tfStore = f; App.ui.tfFrom = f; App.ui.tfDir = 'out'; App.ui.tfTo = t; App.ui.stPick = Object.assign({}, App.ui.stPick, { [App.page]: [] }); App.ui.more = {}; render();
+  setTimeout(() => { const L = $('#tfList'); if (L) L.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); });
+document.addEventListener('change', e => { const t = e.target; if (!t || t.id !== 'tfMin') return;
+  const v = Math.max(0, Math.round(+t.value || 0)); App.ui.tfMin = v; try { localStorage.setItem('dash_tfMin', String(v)); } catch (er) { } App.ui.tfTo = ''; render(); });
 async function exportTransfer() {
   const X = App.ui.tfLast; if (!X || !(await needXLSX())) return;
   const aoa = [['Kode Artikel', 'Nama Artikel', 'Kategori Lv3', 'Kategori Lv4', 'Dari Kode', 'Dari Toko', 'Stok Pengirim', 'Jual/bln Pengirim', 'Keterangan Pengirim', 'Ke Kode', 'Ke Toko', 'Stok Penerima', 'Jual/bln Penerima', 'Keterangan Penerima', 'Saran Qty'],
     ...X.rows.map(r => [r.art, r.name, r.c3, r.c4 || '', r.from, sName(r.from), r.fromStock, Math.round(r.fromRate * 10) / 10, X.why(r.fromK, r.fromCover), r.to, sName(r.to), r.toStock, Math.round(r.toRate * 10) / 10, X.why(r.toK, r.toCover), r.qty])];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Saran Transfer');
+  if (X.snd && X.snd.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Dari Kode', 'Dari Toko', 'Ke Kode', 'Ke Toko', 'Qty (pcs)', 'Jumlah Artikel'], ...X.snd.flatMap(x => [...x.d.values()].sort((a, b) => b.q - a.q).map(d => [x.from, sName(x.from), d.to, sName(d.to), d.q, d.n]))]), 'Rute Kirim');
   (await getDownloads()).save({ filename: `Saran_Transfer_Jateng01_${App.lastDate || todayISO()}.xlsx`, data: new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })]) });
 }
 

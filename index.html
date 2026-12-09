@@ -1088,10 +1088,15 @@ body.shot.sb-on .shell{margin-left:0}
   .rt-chip b{color:var(--navy);font-size:12.5px;white-space:nowrap}.rt-chip .rt-n{white-space:nowrap}
   .rt-chip i{position:absolute;left:0;bottom:0;height:3px;background:var(--orange);border-radius:0 3px 0 0}
   @media (max-width:640px){.rt-row{grid-template-columns:1fr;gap:6px}.tf-min{width:100%}}
-  .kf-grid{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:18px;margin-top:10px}.kf-h{font-weight:800;font-size:13px;color:var(--navy-ink);margin-bottom:6px;display:flex;align-items:center;gap:8px}.kf-act{margin-left:auto;display:flex;gap:6px}
+  .kf-grid{display:grid;grid-template-columns:minmax(200px,260px) minmax(180px,220px) 1fr;gap:18px;margin-top:10px}.kf-grid>div:only-child,.kf-grid>div:first-child:nth-last-child(2){grid-column:auto}.kf-grid:has(>div:nth-child(2):last-child){grid-template-columns:minmax(220px,300px) 1fr}.kf-h{font-weight:800;font-size:13px;color:var(--navy-ink);margin-bottom:6px;display:flex;align-items:center;gap:8px}.kf-act{margin-left:auto;display:flex;gap:6px}
   .kf-it{display:flex;align-items:flex-start;gap:8px;font-size:13px;padding:4px 0;cursor:pointer}.kf-it input{margin-top:2px;width:16px;height:16px;accent-color:#0F3192;flex:none}.kf-it small{display:block;color:var(--muted);font-size:11.5px}
   .kf-br{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 14px}
   @media (max-width:760px){.kf-grid{grid-template-columns:1fr}}
+  .kf-sabo{display:flex;align-items:center;gap:14px;margin-top:10px;padding:12px 14px;border-radius:14px;border:1px solid #F3C9AE;background:#FFF6F0}.kf-sabo.on{border-color:#BFE3CB;background:#F1FAF4}
+  .kf-sabo b{font-size:14px;color:var(--navy-ink)}.kf-sabo small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+  .kf-sw{all:unset;box-sizing:border-box;margin-left:auto;display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:800;font-size:13px;color:#B45309;flex:none}
+  .kf-sw i{width:44px;height:24px;border-radius:999px;background:#E2B79A;position:relative;transition:background .15s}.kf-sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s}
+  .kf-sabo.on .kf-sw{color:#15803D}.kf-sabo.on .kf-sw i{background:#16A34A}.kf-sabo.on .kf-sw i::after{left:23px}
 </style>
 </head>
 <body>
@@ -1420,12 +1425,19 @@ function parseDSR(rows, hi, h, fileName) {
   if (!n) throw new Error('Tidak ada baris transaksi yang bisa dibaca di file ini.');
   return { kind: 'DSR', file: fileName, stores, rows: n, skipped, from, to };
 }
+/* kode ringkas Zone & Bin Category (disimpan bersama stok): mis. "Ws12,Bs1" = Warehouse saleable 12, Booking Area saleable 1 */
+const BK_ZONES = [['W', 'Warehouse'], ['S', 'Sales Area'], ['P', 'POS'], ['B', 'Booking Area'], ['K', 'Bin SA-BO-01-00'], ['G', 'Staging In'], ['I', 'In Process'], ['D', 'Damage'], ['X', 'Zone lain']];
+const BK_CATS = [['s', 'saleable goods'], ['n', 'normal'], ['d', 'damaged goods'], ['x', 'kategori lain']];
+const BK_Z = z => { const t = String(z || '').trim().toLowerCase(); const f = BK_ZONES.find(x => x[1].toLowerCase() === t); return f ? f[0] : 'X'; };
+const BK_C = c => { const t = String(c || '').trim().toLowerCase(); const f = BK_CATS.find(x => x[1] === t); return f ? f[0] : 'x'; };
+const bkStr = B => B ? Object.keys(B).map(k => k + Math.round(B[k])).join(',') : '';
+const bkParse = s => { const o = []; String(s || '').split(',').forEach(t => { const m = /^([A-Z])([a-z])(-?\d+(?:\.\d+)?)$/.exec(t); if (m) o.push([m[1], m[2], +m[3]]); }); return o; };
 function parseInv(rows, hi, h, fileName) {
   const C = {
     name: colIdx(h, 'skuname', 'itemname'), sku: colIdx(h, 'skucode', 'sku'), zone: colIdx(h, 'zonecode', 'zone'),
     c2: colIdx(h, 'mclv2'), c3: colIdx(h, 'mclv3', 'categorylv3'), c4: colIdx(h, 'mclv4', 'categorylv4'),
     cat: colIdx(h, 'bincategory'), tq: colIdx(h, 'totalqty', 'totalquantity'), loc: colIdx(h, 'location'),
-    bin: colIdx(h, 'bincode'), av: colIdx(h, 'availableqty', 'availqty', 'available')
+    bin: colIdx(h, 'bincode'), av: colIdx(h, 'availableqty', 'availqty', 'available'), br: colIdx(h, 'brand')
   };
   if (C.sku < 0 || C.tq < 0 || C.loc < 0) throw new Error('Kolom wajib Export by Bin tidak lengkap (SKU Code, Total Qty, Location).');
   const clean = v => { const s = String(v ?? '').trim(); return /^\d+$/.test(s) ? '' : s; };
@@ -1435,9 +1447,12 @@ function parseInv(rows, hi, h, fileName) {
     const sku = String(r[C.sku] ?? '').trim(); if (!sku) continue;
     const zone = C.zone >= 0 ? String(r[C.zone] ?? '') : '';
     const cat = C.cat >= 0 ? String(r[C.cat] ?? '') : '';
-    if (/damage/i.test(cat) || /damage/i.test(zone)) { damaged++; continue; }
     const loc = parseLoc(r[C.loc]); if (!loc) continue;
-    const S = stores[loc.code] || (stores[loc.code] = { code: loc.code, name: loc.name, items: {}, meta: {}, pcs: 0, bins: {}, sa: {} });
+    const S = stores[loc.code] || (stores[loc.code] = { code: loc.code, name: loc.name, items: {}, meta: {}, pcs: 0, bins: {}, sa: {}, bk: {}, br: {} });
+    /* rincian stok per Zone & Bin Category (untuk filter katalog), pakai Available Qty */
+    { const aq = C.av >= 0 ? numV(r[C.av]) : numV(r[C.tq]); if (aq > 0) { const k = (/^SA-BO-01-00/i.test(String(C.bin >= 0 ? r[C.bin] ?? '' : '').trim()) ? 'K' : BK_Z(zone)) + BK_C(cat), B = S.bk[sku] || (S.bk[sku] = {}); B[k] = (B[k] || 0) + aq; }
+      if (C.br >= 0 && !S.br[sku]) { const b = String(r[C.br] ?? '').trim().toUpperCase(); if (b) S.br[sku] = b; } }
+    if (/damage/i.test(cat) || /damage/i.test(zone)) { damaged++; continue; }
     const q = numV(r[C.tq]);
     const e = S.items[sku] || (S.items[sku] = [0, 0, 0, 0, 0, 0]);
     e[0] += q; if (/sales|pos|display/i.test(zone)) e[1] += q; else e[2] += q;
@@ -2126,13 +2141,18 @@ const katShown = c => { const C = App.katCfg || {}; if (C.noBz && sType(c) === '
 async function katCfgLoad() { const r = await api('katInfo'); App.katInfo = r.info || null; App.katRepo = r.repo || ''; App.katToken = !!r.token; App.katCfg = r.cfg || { ex: [], noBz: false }; return r; }
 /* filter katalog oleh admin (disimpan di Pengaturan): brand yang disembunyikan & lokasi stok yang dihitung */
 const KAT_LOCS = [['wh', 'Gudang', 'zone Warehouse · Available Qty'], ['sa', 'Selling area', 'zone Sales Area / bin awalan S (tanpa SA-BO)']];
-const katFilt = () => { const S = SET(); return { exBr: (S.katExBrand || []).map(x => String(x).toUpperCase()), loc: Array.isArray(S.katLoc) && S.katLoc.length ? S.katLoc : ['wh', 'sa'] }; };
-function katBrandOf(sku) {
+const KAT_DEF_Z = ['W', 'S', 'P'], KAT_DEF_C = ['s', 'n'];
+const katFilt = () => { const S = SET(); return { exBr: (S.katExBrand || []).map(x => String(x).toUpperCase()), loc: Array.isArray(S.katLoc) && S.katLoc.length ? S.katLoc : ['wh', 'sa'],
+  z: (Array.isArray(S.katZones) && S.katZones.length ? S.katZones : KAT_DEF_Z).filter(k => k !== 'K').concat(S.katSabo ? ['K'] : []), c: Array.isArray(S.katCats) && S.katCats.length ? S.katCats : KAT_DEF_C, sabo: !!S.katSabo }; };
+/* stok sudah punya rincian Zone/Bin Category (Export by Bin diupload setelah update ini)? */
+const katHasBk = () => katCodes().some(c => { const I = App.stock[c].items; for (const k in I) return I[k].length >= 8; return false; });
+function katBrandOf(sku, e) {
+  if (e && e[6]) return String(e[6]).toUpperCase();
   const v = (App.sku[sku] || [])[4]; if (v) return String(v).toUpperCase();
   const M = App.cache.katBr || (App.cache.katBr = (() => { const m = new Map(); for (const k in App.sku) { const b = (App.sku[k] || [])[4]; if (b && !m.has(artOf(k))) m.set(artOf(k), String(b).toUpperCase()); } return m; })());
   return M.get(artOf(sku)) || '';
 }
-const katQty = (e, loc) => e.length >= 6 ? (loc.includes('wh') ? Math.max(0, e[3] || 0) : 0) + (loc.includes('sa') ? Math.max(0, e[4] || 0) : 0) : Math.max(0, e[0] || 0);
+const katQty = (e, loc, F) => e.length >= 8 && F ? bkParse(e[7]).reduce((a, [z, c, q]) => a + (F.z.includes(z) && F.c.includes(c) ? Math.max(0, q) : 0), 0) : e.length >= 6 ? (loc.includes('wh') ? Math.max(0, e[3] || 0) : 0) + (loc.includes('sa') ? Math.max(0, e[4] || 0) : 0) : Math.max(0, e[0] || 0);
 const katNonSale = it => /^(paper bag|shopping bag|drawstring)\b/i.test(it.n || '') || /^ZFCB$/i.test(it.pt || '');
 function katalogBuild() {
   const M = App.mst;
@@ -2147,9 +2167,9 @@ function katalogBuild() {
     for (const sku in S.items) {
       const e = S.items[sku];
       /* stok jual: gudang (Available Qty) + selling area; data format lama memakai total stok */
-      const q = katQty(e, KF.loc);
+      const q = katQty(e, KF.loc, KF);
       if (!(q > 0) || isPB(sku)) continue;
-      if (KF.exBr.length && KF.exBr.includes(katBrandOf(sku) || '-')) { ex.brand += q; continue; }
+      if (KF.exBr.length && KF.exBr.includes(katBrandOf(sku, e) || '-')) { ex.brand += q; continue; }
       const key = M.sku && M.sku.get(sku);
       if (!key || !MI[key]) { ex.nomaster += q; continue; }
       const it = MI[key];
@@ -2232,20 +2252,29 @@ function katFiltPaint() {
   const el = $('#katFilt'); if (!el) return;
   const codes = katCodes().filter(katShown);
   if (!codes.length) { el.innerHTML = '<p class="small muted" style="margin:6px 0 0">Muncul setelah data stok termuat.</p>'; return; }
-  const F = katFilt(), B = new Map(), Lq = { wh: 0, sa: 0 };
+  const F = katFilt(), B = new Map(), Zq = new Map(), Cq = new Map(), Lq = { wh: 0, sa: 0 }, hasBk = katHasBk();
   for (const c of codes) { const S = App.stock[c]; for (const sku in S.items) { const e = S.items[sku]; if (isPB(sku)) continue;
-    if (e.length >= 6) { Lq.wh += Math.max(0, e[3] || 0); Lq.sa += Math.max(0, e[4] || 0); }
-    const q = katQty(e, ['wh', 'sa']); if (!(q > 0)) continue; const b = katBrandOf(sku) || '-'; B.set(b, (B.get(b) || 0) + q); } }
+    if (e.length >= 8) bkParse(e[7]).forEach(([z, k, q]) => { Zq.set(z, (Zq.get(z) || 0) + q); Cq.set(k, (Cq.get(k) || 0) + q); });
+    else if (e.length >= 6) { Lq.wh += Math.max(0, e[3] || 0); Lq.sa += Math.max(0, e[4] || 0); }
+    const q = katQty(e, F.loc, F); if (!(q > 0)) continue; const b = katBrandOf(sku, e) || '-'; B.set(b, (B.get(b) || 0) + q); } }
+  /* brand yang 0 pcs di filter zona sekarang tetap dicantumkan supaya bisa dicentang lagi */
+  for (const b of F.exBr) if (!B.has(b)) B.set(b, 0);
   const br = [...B.entries()].sort((a, b) => (a[0] === '-') - (b[0] === '-') || b[1] - a[1]);
   const onB = br.filter(([b]) => !F.exBr.includes(b)).length, sum = $('#katFSum');
-  if (sum) sum.textContent = `${onB} dari ${br.length} brand · ${F.loc.map(k => (KAT_LOCS.find(x => x[0] === k) || [k, k])[1]).join(' + ')}`;
-  el.innerHTML = `<div class="kf-grid">
-    <div><div class="kf-h">Lokasi stok yang dihitung</div>${KAT_LOCS.map(([k, l, d]) => `<label class="kf-it"><input type="checkbox" data-katloc="${k}" ${F.loc.includes(k) ? 'checked' : ''}><span><b>${l}</b> <span class="muted">${fmtN(Lq[k])} pcs</span><small>${d}</small></span></label>`).join('')}
-      <p class="small muted" style="margin:6px 0 0">Bin rusak (Damage) & bin Booking tidak pernah dihitung.</p></div>
-    <div><div class="kf-h">Brand yang ditampilkan <span class="kf-act"><button type="button" class="btn sm" data-katbrall="1">Semua</button><button type="button" class="btn sm" data-katbrall="0">Kosongkan</button></span></div>
-      <div class="kf-br">${br.map(([b, q]) => `<label class="kf-it"><input type="checkbox" data-katbr="${esc(b)}" ${F.exBr.includes(b) ? '' : 'checked'}><span><b>${b === '-' ? 'Tanpa info brand' : esc(b)}</b> <span class="muted">${fmtN(q)} pcs</span></span></label>`).join('')}</div>
-      <p class="small muted" style="margin:6px 0 0">Brand dibaca dari data penjualan (Item DSR). Artikel yang belum pernah terjual masuk "Tanpa info brand".</p></div></div>
-    <p class="small muted" style="margin:10px 0 0">Perubahan tersimpan otomatis untuk semua admin. Klik <b>Terbitkan katalog sekarang</b> supaya langsung berlaku di halaman customer.</p>`;
+  const zl = BK_ZONES.filter(([k]) => Zq.has(k) && k !== 'K'), cl = BK_CATS.filter(([k]) => Cq.has(k));
+  const ZD = { W: 'gudang', S: 'selling area', P: 'termasuk bin SA-TR-01-00', B: 'bin SA-BO lain (02, 04, 05, …)', G: 'barang baru masuk', I: 'sedang diproses', D: 'barang rusak' };
+  const sabo = `<div class="kf-sabo ${F.sabo ? 'on' : ''}"><div><b>Stok di bin SA-BO-01-00</b><small>${hasBk ? fmtN(Zq.get('K') || 0) + ' pcs · ' : ''}bin booking yang sering dipakai menyimpan barang best seller. ${F.sabo ? 'Sekarang <b>ditampilkan</b> di katalog.' : 'Sekarang <b>disembunyikan</b> dari katalog.'}</small></div>
+    <button type="button" class="kf-sw" data-katsabo="${F.sabo ? 0 : 1}" role="switch" aria-checked="${F.sabo}"><i></i><span>${F.sabo ? 'Ditampilkan' : 'Disembunyikan'}</span></button></div>`;
+  if (sum) sum.textContent = hasBk ? `${onB} dari ${br.length} brand · ${zl.filter(([k]) => F.z.includes(k)).map(x => x[1]).join(', ')}` : `${onB} dari ${br.length} brand`;
+  const box = (attr, k, label, q, on, sub) => `<label class="kf-it"><input type="checkbox" ${attr}="${esc(k)}" ${on ? 'checked' : ''}><span><b>${esc(label)}</b> <span class="muted">${fmtN(q)} pcs</span>${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>`;
+  el.innerHTML = `${sabo}<div class="kf-grid">
+    ${hasBk ? `<div><div class="kf-h">Zone (lokasi bin)</div>${zl.map(([k, l]) => box('data-katz', k, l, Zq.get(k), F.z.includes(k), ZD[k])).join('')}</div>
+      <div><div class="kf-h">Bin Category</div>${cl.map(([k, l]) => box('data-katc', k, l, Cq.get(k), F.c.includes(k))).join('')}</div>`
+    : `<div><div class="kf-h">Lokasi stok yang dihitung</div>${KAT_LOCS.map(([k, l, d]) => box('data-katloc', k, l, Lq[k], F.loc.includes(k), d)).join('')}
+      <div class="note" style="margin-top:8px">Ceklis <b>Zone</b> (termasuk Booking Area / SA-BO) & <b>Bin Category</b> muncul setelah Code.gs diperbarui dan Export by Bin diupload ulang.</div></div>`}
+    <div><div class="kf-h">Brand <span class="kf-act"><button type="button" class="btn sm" data-katbrall="1">Semua</button><button type="button" class="btn sm" data-katbrall="0">Kosongkan</button></span></div>
+      <div class="kf-br">${br.map(([b, q]) => box('data-katbr', b, b === '-' ? 'Tanpa info brand' : b, q, !F.exBr.includes(b))).join('')}</div></div></div>
+    <p class="small muted" style="margin:10px 0 0">Angka = Available Qty di toko yang tampil di katalog. Perubahan tersimpan otomatis untuk semua admin; klik <b>Terbitkan katalog sekarang</b> supaya langsung berlaku di halaman customer.</p>`;
 }
 async function katFiltSave(patch) {
   const S = Object.assign({}, SET(), patch); App.settings = S; App.cache = {}; katFiltPaint();
@@ -2254,8 +2283,12 @@ async function katFiltSave(patch) {
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.dataset) return;
   if (t.dataset.katloc) { const F = katFilt(), L = new Set(F.loc); if (t.checked) L.add(t.dataset.katloc); else L.delete(t.dataset.katloc);
     if (!L.size) { t.checked = true; toast('Minimal satu lokasi stok dicentang.'); return; } katFiltSave({ katLoc: KAT_LOCS.map(x => x[0]).filter(k => L.has(k)) }); return; }
+  if (t.dataset.katz || t.dataset.katc) { const F = katFilt(), zk = !!t.dataset.katz, L = new Set(zk ? F.z : F.c), v = zk ? t.dataset.katz : t.dataset.katc;
+    if (t.checked) L.add(v); else L.delete(v); if (!L.size) { t.checked = true; toast('Minimal satu dicentang.'); return; }
+    katFiltSave(zk ? { katZones: [...L] } : { katCats: [...L] }); return; }
   if (t.dataset.katbr) { const F = katFilt(), X = new Set(F.exBr); if (t.checked) X.delete(t.dataset.katbr); else X.add(t.dataset.katbr); katFiltSave({ katExBrand: [...X] }); }
 });
+document.addEventListener('click', e => { const sw = e.target && e.target.closest && e.target.closest('[data-katsabo]'); if (sw) { katFiltSave({ katSabo: sw.dataset.katsabo === '1' }); return; } });
 document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-katbrall]'); if (!b) return;
   const all = [...document.querySelectorAll('[data-katbr]')].map(i => i.dataset.katbr); katFiltSave({ katExBrand: b.dataset.katbrall === '1' ? [] : all }); });
 async function katCfgSave(C) {
@@ -7824,7 +7857,7 @@ async function saveAll() {
     for (const p of items.filter(p => p.kind === 'INV')) {
       say('Menyimpan stok ke spreadsheet…'); invSaved = true;
       const stores = {};
-      for (const S of Object.values(p.stores)) stores[S.code] = { name: S.name, rows: Object.keys(S.items).map(k => { const mt = S.meta[k] || []; const e = S.items[k]; return [k, mt[0] || '', mt[3] || '', mt[1] || '', mt[2] || '', e[0], e[1], e[2], e[3] || 0, e[4] || 0, e[5] || 0]; }) };
+      for (const S of Object.values(p.stores)) stores[S.code] = { name: S.name, rows: Object.keys(S.items).map(k => { const mt = S.meta[k] || []; const e = S.items[k]; return [k, mt[0] || '', mt[3] || '', mt[1] || '', mt[2] || '', e[0], e[1], e[2], e[3] || 0, e[4] || 0, e[5] || 0, (S.br || {})[k] || '', bkStr((S.bk || {})[k])]; }) };
       const r = await withRetry(() => apiPost({ a: 'stock', date: p.date, stores }));
       /* ringkasan detention harian: disimpan untuk semua toko di file, termasuk file tanggal lama (untuk riwayat) */
       const snaps = Object.values(p.stores).filter(S => Object.values(S.items).some(e => e.length >= 6)).map(S => detSnapshot(p.date, S.code, S.items, S.meta));

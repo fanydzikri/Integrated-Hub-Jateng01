@@ -2096,7 +2096,7 @@ function artMaster(art) {
    Dibuat dari data Hub: stok terakhir per toko (Export by Bin) + Master Artikel + Master Foto + List Artikel Promo.
    Hasilnya katalog.json, disimpan server (Code.gs, aksi katPub) ke repo GitHub katalog. Banner tetap diatur di admin katalog. */
 const KAT_URL = 'https://ecatalogue-store.github.io/product/';
-const KAT_VERSION = '2026-12-09a';
+const KAT_VERSION = '2026-12-09b';
 /* nama tampil, kota, region & nomor WhatsApp toko di katalog (ubah di sini bila ada perubahan) */
 const KAT_STORES = {
   '2038': ['Kaliurang', 'Yogyakarta', 'Yogyakarta', '08112184244'], '2039': ['Simanjuntak', 'Yogyakarta', 'Yogyakarta', '08112184246'],
@@ -2263,10 +2263,17 @@ function katalogBuild() {
     prod.c.push(col); prod._q += colorQty; prod._d = Math.max(prod._d, d);
   });
   const items = [...byGen.values()].sort((a, b) => b._d - a._d || b._q - a._q);
+  /* produk terlaris 30 hari terakhir di toko yang tampil (hanya urutan generic, tanpa jumlah) */
+  const top = [];
+  try {
+    const to = todayISO(), from = addDays(to, -30), cs = new Set(codes), sold = new Map();
+    for (const l of App.lines || []) { if (!(l.q > 0) || l.d < from || l.d > to || !cs.has(l.s) || isPB(l.sku) || !lineOk(l)) continue; const g = artOf(l.sku); if (byGen.has(g)) sold.set(g, (sold.get(g) || 0) + l.q); }
+    [...sold.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).forEach(([g]) => top.push(g));
+  } catch (e) { }
   items.forEach(p => { p.c.sort((a, b) => b._q - a._q); p.c.forEach(c => delete c._q); delete p._q; delete p._d; });
   const P = M.promo || {};
   const katalog = { v: 1, stockDate: stockDate || todayISO(), generated: new Date().toISOString(), promo: { title: P.title || '', period: P.period || '' }, all: true,
-    adminVersion: KAT_VERSION, source: 'hub', bases: PH.bases || [MST_IMG_BASE], sp: KAT_SP, stores, items, meta: katMeta(KF) };
+    adminVersion: KAT_VERSION, source: 'hub', bases: PH.bases || [MST_IMG_BASE], sp: KAT_SP, stores, items, top, meta: katMeta(KF) };
   return { katalog, stats: { products: items.length, promo: items.filter(p => p.c.some(c => c.d > 0)).length, colors: agg.size, promoColors, stores: stores.length, qty: totalQty, noPhoto, ex } };
 }
 async function katalogPublish(say) {
@@ -2275,6 +2282,8 @@ async function katalogPublish(say) {
   if (App.mst.status !== 'ok') { say('Katalog: memuat master artikel, foto & promo…'); await loadMaster(true); }
   if (!App.katCfg) { say('Katalog: memuat pengaturan toko…'); await katCfgLoad(); }
   await katRemoteLoad();
+  /* penjualan 30 hari terakhir untuk "Produk terlaris" (dan harga cadangan artikel di luar Master Artikel) */
+  try { say('Katalog: memuat penjualan 30 hari terakhir…'); const to = todayISO(); await ensureMonths(addDays(to, -30), to); } catch (e) { }
   say('Katalog: menyusun produk…');
   const { katalog, stats } = katalogBuild();
   say(`Katalog: menerbitkan ${fmtN(stats.products)} produk di ${stats.stores} toko…`);

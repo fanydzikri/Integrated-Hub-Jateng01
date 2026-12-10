@@ -4099,18 +4099,19 @@ function gwDetail(o) {
   const vl = isNet() ? 'netto' : 'gross';
   /* per toko */
   const byS = new Map(); for (const l of TY) { (byS.get(l.s) || byS.set(l.s, { t: [], l: [] }).get(l.s)).t.push(l); } for (const l of LY) { (byS.get(l.s) || byS.set(l.s, { t: [], l: [] }).get(l.s)).l.push(l); }
-  const srows = [...byS.entries()].map(([c, x]) => { const a = stat(x.t), b = stat(x.l); return { c, name: sName(c), tn: a.n, ln: b.n, gn: gr(a.n, b.n), tb: a.bs, lb: b.bs, gb: gr(a.bs, b.bs), tu: a.upt, lu: b.upt, gu: gr(a.upt, b.upt), tq: a.q, lq: b.q, gq: gr(a.q, b.q), tv: a.v, lv: b.v, gv: gr(a.v, b.v) }; });
+  const srows = [...byS.entries()].map(([c, x]) => { const a = stat(x.t), b = stat(x.l); return { c, name: sName(c), tn: a.n, ln: b.n, gn: gr(a.n, b.n), tb: a.bs, lb: b.bs, gb: gr(a.bs, b.bs), tu: a.upt, lu: b.upt, gu: gr(a.upt, b.upt), tq: a.q, lq: b.q, gq: gr(a.q, b.q), ...(sm => ({ tv: sm ? sm.mT : null, lv: sm ? sm.mL : null, gv: sm ? sm.mG : null }))(o.sm && o.sm.get(c)) }; });
   out.kpi = `<section class="card"><div class="card-h"><h3>Transaksi, basket size & UPT vs ${yL}</h3><p class="small muted">MTD ${rng} ${o.y} vs tanggal sebanding ${yL} · dari Item DSR (${vl})</p></div>
     ${miss ? `<div class="note" style="margin:0 0 10px">${miss} tanggal belum ada Item DSR ${yL}-nya, jadi tidak ikut dibandingkan.</div>` : ''}
     <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
       ${tile('Transaksi', gr(T.n, L.n), fmtN(T.n), fmtN(L.n))}${tile('Basket size', gr(T.bs, L.bs), fmtRpS(T.bs || 0), fmtRpS(L.bs || 0))}${tile('UPT', gr(T.upt, L.upt), up(T.upt), up(L.upt))}${tile('Qty', gr(T.q, L.q), fmtN(T.q) + ' pcs', fmtN(L.q))}</div>
-    ${srows.length > 1 ? `<div class="gw-legend small"><b>Detail per toko (${srows.length})</b><span class="gw-c1">Transaksi</span><span class="gw-c2">Basket size</span><span class="gw-c3">UPT</span><span class="gw-c4">Qty terjual</span></div>
+    ${srows.length > 1 ? `<div class="gw-legend small"><b>Detail per toko (${srows.length})</b><span class="gw-c1">Transaksi</span><span class="gw-c2">Basket size</span><span class="gw-c3">UPT</span><span class="gw-c4">Qty terjual</span><span class="gw-c5">Sales MTD (sama dengan tabel growth sales)</span></div>
     <div id="gwKpiT" class="gw-colt">${tbl('gwKpi', { rows: srows, sort: { k: 'gn', dir: 'asc' }, limit: 40, cols: [
       { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
       { k: 'tn', label: 'Trx ' + o.y, r: 1, cls: 'gw-c1 gw-s', h: r => fmtN(r.tn) }, { k: 'ln', label: 'Trx ' + yL, r: 1, cls: 'gw-c1', h: r => fmtN(r.ln) }, { k: 'gn', label: 'Δ Trx', r: 1, cls: 'gw-c1', h: r => gsp(r.gn) },
       { k: 'tb', label: 'Basket ' + o.y, r: 1, cls: 'gw-c2 gw-s', h: r => r.tb == null ? '–' : fmtRpS(r.tb) }, { k: 'lb', label: 'Basket ' + yL, r: 1, cls: 'gw-c2', h: r => r.lb == null ? '–' : fmtRpS(r.lb) }, { k: 'gb', label: 'Δ Basket', r: 1, cls: 'gw-c2', h: r => gsp(r.gb) },
       { k: 'tu', label: 'UPT ' + o.y, r: 1, cls: 'gw-c3 gw-s', h: r => up(r.tu) }, { k: 'lu', label: 'UPT ' + yL, r: 1, cls: 'gw-c3', h: r => up(r.lu) }, { k: 'gu', label: 'Δ UPT', r: 1, cls: 'gw-c3', h: r => gsp(r.gu) },
-      { k: 'tq', label: 'Qty ' + o.y, r: 1, cls: 'gw-c4 gw-s', h: r => fmtN(r.tq) }, { k: 'lq', label: 'Qty ' + yL, r: 1, cls: 'gw-c4', h: r => fmtN(r.lq) }, { k: 'gq', label: 'Δ Qty', r: 1, cls: 'gw-c4', h: r => gsp(r.gq) }] })}</div>` : ''}
+      { k: 'tq', label: 'Qty ' + o.y, r: 1, cls: 'gw-c4 gw-s', h: r => fmtN(r.tq) }, { k: 'lq', label: 'Qty ' + yL, r: 1, cls: 'gw-c4', h: r => fmtN(r.lq) }, { k: 'gq', label: 'Δ Qty', r: 1, cls: 'gw-c4', h: r => gsp(r.gq) },
+      { k: 'tv', label: 'Sales ' + o.y, r: 1, cls: 'gw-c5 gw-s', h: r => r.tv == null ? '–' : fmtRpS(r.tv) }, { k: 'lv', label: 'Sales ' + yL, r: 1, cls: 'gw-c5', h: r => r.lv == null ? '–' : fmtRpS(r.lv) }, { k: 'gv', label: 'Δ Sales', r: 1, cls: 'gw-c5', h: r => gsp(r.gv) }] })}</div>` : ''}
     <p class="small muted" style="margin:8px 0 0">Transaksi = jumlah nota berisi barang terjual · Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi. Patokan growth sales tetap kotak Growth harian / MTD / YTD di atas.</p></section>`;
   /* MC Lv2 / Lv3 / Lv4 */
   const lvl = ['c2', 'c3', 'c4'].includes(U.gwMc) ? U.gwMc : 'c3', LV = { c2: 'MC Lv.2', c3: 'MC Lv.3', c4: 'MC Lv.4' };
@@ -4188,7 +4189,7 @@ function pageGrowth(view) {
   const use = lfl ? rows.filter(r => !r.isNew && !r.closed) : rows;
   const tot = { c: '', name: 'TOTAL ' + (lfl ? '(like-for-like)' : 'JATENG 01') };
   for (const k of ['d', 'm', 'y']) { tot[k + 'T'] = use.reduce((a, r) => a + (r[k + 'T'] || 0), 0); tot[k + 'L'] = use.reduce((a, r) => a + (r[k + 'L'] || 0), 0); tot[k + 'G'] = tot[k + 'L'] ? tot[k + 'T'] / tot[k + 'L'] - 1 : null; }
-  const DT = gwDetail({ D, m, y, dM, basis, ss: new Set(use.map(r => r.c)) });
+  const DT = gwDetail({ D, m, y, dM, basis, ss: new Set(use.map(r => r.c)), sm: new Map(use.map(r => [r.c, r])) });
   setHead('Growth vs Tahun Lalu', `Acuan ${fmtDate(D)} vs ${fmtDate(lyDate(D, basis))} · ${basis === 'dow' ? 'hari yang sama (364 hari sebelumnya)' : 'tanggal yang sama'} · gross semua item`);
   const st = U.gwSort || { k: 'yT', dir: 'desc' };
   const srt = use.slice().sort((a, b) => { const x = a[st.k], z = b[st.k]; const r = typeof x === 'string' ? String(x).localeCompare(String(z), 'id') : (x ?? -Infinity) - (z ?? -Infinity); return st.dir === 'asc' ? r : -r; });

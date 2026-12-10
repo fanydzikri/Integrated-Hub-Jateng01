@@ -1222,8 +1222,6 @@ function detectSheet(rows, fileName) {
     const h = (rows[i] || []).map(normH);
     /* master katalog */
     if (h.includes('sellersku') && h.some(x => /^gambar\d+$/.test(x))) return parsePhoto(rows, i, h, fileName);
-    /* list promo bertingkat (nama sheet berisi "BUY 1 30%, BUY 2 50%" / "BELI 1 … BELI 2 …"), tanpa kolom diskon */
-    if ((h.includes('article') || h.includes('sku')) && !h.includes('orderno') && !(h.includes('disc') || h.includes('diskon') || h.includes('discount')) && promoTierOf(fileName)) return parsePromoTier(rows, i, h, fileName);
     if ((h.includes('disc') || h.includes('diskon') || h.includes('discount')) && (h.includes('article') || h.includes('sku')) && !h.includes('orderno')) return parsePromoList(rows, i, h, fileName);
     if (h.includes('article') && h.includes('crosssite') && h.includes('locamount') && (h.includes('descgeneric') || h.includes('genericcode'))) return parseMasterArt(rows, i, h, fileName);
     if (h.includes('articlenumber') && h.some(x => x.includes('availability'))) return parseHO(rows, i, h, fileName);
@@ -1259,8 +1257,6 @@ function parseWorkbookAll(buf, fileName) {
     for (const rows of miss) addPhotoRows(P, rows, 0, { cs: 1, img: [3, 4, 5, 6, 7, 8, 9, 10] });
     return [P, ...out.filter(p => p.kind !== 'PHO')];
   }
-  const prms = out.filter(p => p.kind === 'PRM');
-  if (prms.length > 1 || (prms.length === 1 && prms[0].tier)) { const J = promoJoin(prms); out.splice(0, out.length, ...out.filter(p => p.kind !== 'PRM'), J); }
   if (!out.length) { if (errs.length) return errs; throw new Error('Bukan file Item DSR, Export by Bin, target, target OmniChannel, atau bobot harian.'); }
   /* file Breakdown Target: hanya ambil target per head (sheet RECAP bila ada); bulan diambil dari sheet TARGET V.1 */
   const rats = out.filter(p => p.kind === 'RAT');
@@ -1345,65 +1341,22 @@ function parsePromoList(rows, hi, h, fileName) {
     const r = rows[i]; if (!r) continue;
     const sku = cellStr(r[C.sku]); if (!/^\d{12}$/.test(sku)) continue;
     let d = numV(r[C.d]); if (d > 0 && d <= 1) d *= 100; d = Math.round(d * 10) / 10; if (!(d > 0 && d < 100)) { bad++; continue; }
-    const nm = g(r, C.n), c = C.c >= 0 ? promoCat(r[C.c]) : 'S', dup = sku in skus; if (dup) cnt[skus[sku].c]--;
+    const nm = g(r, C.n), c = promoCat(r[C.c]), dup = sku in skus; if (dup) cnt[skus[sku].c]--;
     skus[sku] = { key: mstKey(C.cs >= 0 ? r[C.cs] : '', sku, nm), d, p: numV(r[C.p]), c, n: nm.split(',')[0].trim(), l2: g(r, C.l2), l3: g(r, C.l3), l4: g(r, C.l4), s: C.s >= 0 ? cellISO(r[C.s]) : '' };
     cnt[c]++; if (!dup) n++;
   }
   if (!n) throw new Error('Tidak ada baris SKU 12 digit dengan diskon di list promo.');
   return { kind: 'PRM', file: fileName, skus, rows: n, bad, cnt, title, month: monthOfName(fileName) || todayISO().slice(0, 7), mode: '' };
 }
-/* promo bertingkat: persentase beli 1 & beli 2 dibaca dari nama sheet; BAZ / FS di nama sheet = hanya berlaku di Bazaar & Factory Store */
-function promoTierOf(label) {
-  const s = String(label || '').split('›').pop(), m = /(?:BUY|BELI)\s*1\D{0,6}?(\d{1,2})\s*%[\s\S]*?(?:BUY|BELI)\s*2\D{0,12}?(\d{1,2})\s*%/i.exec(s);
-  return m ? { d1: +m[1], d2: +m[2], sp: /\b(BAZ|BAZAAR|FS|FACTORY)\b/i.test(s) } : null;
-}
-function parsePromoTier(rows, hi, h, fileName) {
-  const T = promoTierOf(fileName);
-  const C = { sku: colIdx(h, 'sku', 'article', 'kodesku', 'skucode'), cs: colIdx(h, 'artikelwarna', 'crosssite'), n: colIdx(h, 'namaartikel', 'articledescription', 'nama', 'deskripsi'),
-    l2: colIdx(h, 'mclv2', 'lv2description', 'lv2'), l3: colIdx(h, 'mclv3', 'lv3description', 'lv3'), l4: colIdx(h, 'mclv4', 'lv4description', 'lv4'),
-    p: colIdx(h, 'harganormal', 'locamount', 'harga', 'price'), c: colIdx(h, 'kategori', 'remark', 'remarks', 'category') };
-  const g = (r, i) => i >= 0 ? cellStr(r[i]) : '';
-  let title = ''; for (let i = 0; i < hi && !title; i++) title = (rows[i] || []).map(cellStr).find(v => v.length > 10) || '';
-  const skus = {}, cnt = { S: 0, D: 0, '': 0 }; let n = 0;
-  for (let i = hi + 1; i < rows.length; i++) {
-    const r = rows[i]; if (!r) continue;
-    const sku = cellStr(r[C.sku]); if (!/^\d{12}$/.test(sku)) continue;
-    const nm = g(r, C.n), c = C.c >= 0 ? promoCat(r[C.c]) : 'S', dup = sku in skus; if (dup) cnt[skus[sku].c]--;
-    /* t: 1 = bertingkat di semua toko, 2 = bertingkat hanya di Bazaar & Factory Store */
-    skus[sku] = { key: mstKey(C.cs >= 0 ? r[C.cs] : '', sku, nm), d: T.d1, d2: T.d2, t: T.sp ? 2 : 1, p: numV(r[C.p]), c, n: nm.split(',')[0].trim(), l2: g(r, C.l2), l3: g(r, C.l3), l4: g(r, C.l4), s: '' };
-    cnt[c]++; if (!dup) n++;
-  }
-  if (!n) throw new Error('Tidak ada baris artikel 12 digit di list promo bertingkat.');
-  return { kind: 'PRM', file: fileName, skus, rows: n, bad: 0, cnt, title, month: monthOfName(fileName) || todayISO().slice(0, 7), mode: '', tier: { d1: T.d1, d2: T.d2 }, parts: [{ nm: String(fileName).split('›').pop().trim(), n, t: T.sp ? 2 : 1 }] };
-}
-/* satu file HO berisi beberapa sheet list promo (diskon langsung + bertingkat) = satu list promo */
-function promoJoin(list) {
-  const P = list[0], skus = {}, parts = [];
-  let tier = null, maxD = 0;
-  for (const p of list) {
-    if (p.tier) tier = p.tier;
-    parts.push(...(p.parts || [{ nm: String(p.file).split('›').pop().trim(), n: p.rows, t: 0 }]));
-    for (const sku in p.skus) {
-      const x = p.skus[sku], o = skus[sku];
-      /* artikel yang ada di dua list: bertingkat semua toko (t 1) > diskon langsung > bertingkat Bazaar/FS (t 2) */
-      const rank = v => v.t === 1 ? 3 : !v.t ? 2 : 1;
-      if (!o || rank(x) > rank(o)) skus[sku] = x;
-    }
-  }
-  const cnt = { S: 0, D: 0, '': 0 }; for (const sku in skus) { cnt[skus[sku].c]++; if (!skus[sku].t && skus[sku].d > maxD) maxD = skus[sku].d; }
-  const title = [maxD ? 'Diskon hingga ' + Math.round(maxD) + '%' : '', tier ? 'beli 2 diskon ' + tier.d2 + '%' : ''].filter(Boolean).join(' · ');
-  return Object.assign({}, P, { file: String(P.file).split('›')[0].trim(), skus, rows: Object.keys(skus).length, bad: list.reduce((a, p) => a + (p.bad || 0), 0), cnt, tier, parts, title: title ? title[0].toUpperCase() + title.slice(1) : P.title, mode: 'replace', multi: true });
-}
 /* ---- logika update list promo ----
    replace = list bulan baru (list lama diganti seluruhnya)
    merge   = tambahan / update pertengahan bulan: SKU baru ditambahkan, diskon yang berubah diperbarui (diskon lama dicatat), SKU yang tidak ada di file tetap berlaku */
 function promoSkuMap() {
   const P = App.mst.promo; if (!P || P.src !== 'hub') return {};
-  const out = {}; for (const key in P.items) { const it = P.items[key]; for (const sku in it.a) out[sku] = Object.assign({ key, d: it.a[sku] || it.d, p: it.p, c: it.c || '', s: it.s || '', pd: it.pd ?? null, u: it.u || '', n: it.n, l2: it.l2, l3: it.l3, l4: it.l4 }, it.t ? { t: it.t, d2: it.d2 } : {}); }
+  const out = {}; for (const key in P.items) { const it = P.items[key]; for (const sku in it.a) out[sku] = { key, d: it.a[sku] || it.d, p: it.p, c: it.c || '', s: it.s || '', pd: it.pd ?? null, u: it.u || '', n: it.n, l2: it.l2, l3: it.l3, l4: it.l4 }; }
   return out;
 }
-const promoEndDef = m => { const [y, mo] = String(m || todayISO().slice(0, 7)).split('-').map(Number); return y + '-' + pad(mo) + '-' + pad(new Date(y, mo, 0).getDate()); };
-const promoDefaultMode = p => { if (p.multi) return 'replace'; const P = App.mst.promo; return P && P.src === 'hub' && P.month === p.month ? 'merge' : 'replace'; };
+const promoDefaultMode = p => { const P = App.mst.promo; return P && P.src === 'hub' && P.month === p.month ? 'merge' : 'replace'; };
 function promoMerge(old, nw, mode, today, id) {
   const map = mode === 'replace' ? {} : Object.assign({}, old), st = { add: 0, up: 0, down: 0, same: 0, del: 0 }, mg = mode === 'merge';
   for (const sku in nw) {
@@ -1421,7 +1374,6 @@ function promoPack(map, meta) {
   for (const sku in map) {
     const x = map[sku], it = items[x.key] || (items[x.key] = { d: x.d, p: x.p, c: x.c, s: x.s, pd: x.pd ?? null, u: x.u || '', n: x.n, l2: x.l2, l3: x.l3, l4: x.l4, a: {} });
     if (x.p > it.p) it.p = x.p; if (x.s > it.s) it.s = x.s; if (x.u) it.u = x.u; if (x.pd != null && it.pd == null) it.pd = x.pd; if (!it.c && x.c) it.c = x.c;
-    if (x.t && (!it.t || x.t < it.t)) { it.t = x.t; it.d2 = x.d2; }
     it.a[sku.slice(0, 9) === x.key.slice(0, 9) ? sku.slice(9) : sku] = x.d === it.d ? 0 : x.d;
   }
   return Object.assign({}, meta, { items });
@@ -2094,7 +2046,7 @@ function mstExpandPromo(d) {
   const items = {};
   for (const key in d.items) { const it = d.items[key], art = key.split('.')[0], a = {}; for (const sx in it.a) a[sx.length === 3 ? art + sx : sx] = it.a[sx]; items[key] = Object.assign({}, it, { a }); }
   const cnt = { S: 0, D: 0 }; for (const k in items) if (items[k].c) cnt[items[k].c] = (cnt[items[k].c] || 0) + 1;
-  return { src: 'hub', source: 'Integrated Hub', title: d.title, month: d.month, period: d.end ? 's/d ' + fmtDate(d.end) : fmtMonth(d.month), end: d.end || '', tier: d.tier || null, upd: d.upd || [], items, cnt };
+  return { src: 'hub', source: 'Integrated Hub', title: d.title, month: d.month, period: fmtMonth(d.month), upd: d.upd || [], items, cnt };
 }
 async function loadMaster(force) {
   if (!force && (App.mst.status === 'loading' || App.mst.status === 'ok')) return;
@@ -2144,7 +2096,7 @@ function artMaster(art) {
    Dibuat dari data Hub: stok terakhir per toko (Export by Bin) + Master Artikel + Master Foto + List Artikel Promo.
    Hasilnya katalog.json, disimpan server (Code.gs, aksi katPub) ke repo GitHub katalog. Banner tetap diatur di admin katalog. */
 const KAT_URL = 'https://ecatalogue-store.github.io/product/';
-const KAT_VERSION = '2026-12-10a';
+const KAT_VERSION = '2026-12-01h';
 /* nama tampil, kota, region & nomor WhatsApp toko di katalog (ubah di sini bila ada perubahan) */
 const KAT_STORES = {
   '2038': ['Kaliurang', 'Yogyakarta', 'Yogyakarta', '08112184244'], '2039': ['Simanjuntak', 'Yogyakarta', 'Yogyakarta', '08112184246'],
@@ -2185,28 +2137,12 @@ function katStoreOf(c) {
 }
 /* toko yang ditampilkan di katalog (diatur admin di kartu Katalog Produk, disimpan di server) */
 const katCodes = () => storeCodes().filter(c => App.stock[c] && App.stock[c].items);
-/* pengaturan katalog juga bisa diubah dari admin katalog (file katalog-cfg.json di repo katalog).
-   Yang dipakai = yang terakhir diubah: admin katalog (R.at) atau Integrated Hub (Pengaturan katAt). */
-const KAT_REPO = (() => { const m = /^https:\/\/([^.]+)\.github\.io\/([^/]+)/.exec(KAT_URL); return m ? m[1] + '/' + m[2] : ''; })();
-async function katRemoteLoad() {
-  if (!KAT_REPO) return null;
-  try {
-    const r = await fetch(`https://api.github.com/repos/${KAT_REPO}/contents/katalog-cfg.json?t=${Date.now()}`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
-    if (r.status === 404) App.katRemote = null; else if (r.ok) App.katRemote = await r.json();
-  } catch (e) {
-    try { const r = await fetch(`https://raw.githubusercontent.com/${KAT_REPO}/main/katalog-cfg.json?t=${Date.now()}`, { cache: 'no-store' }); if (r.ok) App.katRemote = await r.json(); } catch (e2) { }
-  }
-  return App.katRemote || null;
-}
-const katRemoteOn = () => { const R = App.katRemote; return !!(R && R.at && R.at > (SET().katAt || '')); };
-const katStoreCfg = () => katRemoteOn() ? { ex: (App.katRemote.ex || []).map(String), noBz: !!App.katRemote.noBz } : Object.assign({ ex: [], noBz: false }, App.katCfg || {});
-const katShown = c => { const C = katStoreCfg(); if (C.noBz && sType(c) === 'bz') return false; return !(C.ex || []).includes(c); };
+const katShown = c => { const C = App.katCfg || {}; if (C.noBz && sType(c) === 'bz') return false; return !(C.ex || []).includes(c); };
 async function katCfgLoad() { const r = await api('katInfo'); App.katInfo = r.info || null; App.katRepo = r.repo || ''; App.katToken = !!r.token; App.katCfg = r.cfg || { ex: [], noBz: false }; return r; }
 /* filter katalog oleh admin (disimpan di Pengaturan): brand yang disembunyikan & lokasi stok yang dihitung */
 const KAT_LOCS = [['wh', 'Gudang', 'zone Warehouse · Available Qty'], ['sa', 'Selling area', 'zone Sales Area / bin awalan S (tanpa SA-BO)']];
 const KAT_DEF_Z = ['W', 'S', 'P'], KAT_DEF_C = ['s', 'n'];
-const katFilt = () => { const R = katRemoteOn() ? App.katRemote : null;
-  const S = R ? { katExBrand: R.exBr, katLoc: R.loc, katZones: R.z, katCats: R.c, katSabo: R.sabo } : SET(); return { exBr: (S.katExBrand || []).map(x => String(x).toUpperCase()), loc: Array.isArray(S.katLoc) && S.katLoc.length ? S.katLoc : ['wh', 'sa'],
+const katFilt = () => { const S = SET(); return { exBr: (S.katExBrand || []).map(x => String(x).toUpperCase()), loc: Array.isArray(S.katLoc) && S.katLoc.length ? S.katLoc : ['wh', 'sa'],
   z: (Array.isArray(S.katZones) && S.katZones.length ? S.katZones : KAT_DEF_Z).filter(k => k !== 'K').concat(S.katSabo ? ['K'] : []), c: Array.isArray(S.katCats) && S.katCats.length ? S.katCats : KAT_DEF_C, sabo: !!S.katSabo }; };
 /* stok sudah punya rincian Zone/Bin Category (Export by Bin diupload setelah update ini)? */
 const katHasBk = () => katCodes().some(c => { const I = App.stock[c].items; for (const k in I) return I[k].length >= 8; return false; });
@@ -2217,46 +2153,14 @@ function katBrandOf(sku, e) {
   return M.get(artOf(sku)) || '';
 }
 const katQty = (e, loc, F) => e.length >= 8 && F ? bkParse(e[7]).reduce((a, [z, c, q]) => a + (F.z.includes(z) && F.c.includes(c) ? Math.max(0, q) : 0), 0) : e.length >= 6 ? (loc.includes('wh') ? Math.max(0, e[3] || 0) : 0) + (loc.includes('sa') ? Math.max(0, e[4] || 0) : 0) : Math.max(0, e[0] || 0);
-/* harga artikel yang tidak ada di Master Artikel (mis. brand OUTLIVE): dari List Promo, lalu dari data penjualan (harga bruto per pcs) */
-function katPriceFb(sku) {
-  const M = App.mst, ps = M.psku && M.psku.get(sku); if (ps && ps.p > 0) return ps.p;
-  const P = App.cache.katSp || (App.cache.katSp = (() => { const m = new Map(), a = new Map();
-    for (const l of App.lines || []) { if (!(l.q > 0) || !(l.g > 0)) continue; const u = Math.round(l.g / l.q); if (u > (m.get(l.sku) || 0)) m.set(l.sku, u); const ar = artOf(l.sku); if (u > (a.get(ar) || 0)) a.set(ar, u); }
-    return { m, a }; })());
-  return P.m.get(sku) || P.a.get(artOf(sku)) || 0;
-}
-/* data artikel dari daftar SKU Hub: [nama, Lv3, Lv4, Lv2, brand]; nama berformat "NAMA, WARNA, UKURAN" */
-function katItemFb(sku) {
-  const d = App.sku[sku]; if (!d || !d[0]) return null;
-  const parts = String(d[0]).split(',').map(x => x.trim()), color = (parts.length >= 3 ? parts[parts.length - 2] : parts.length === 2 ? parts[1] : 'NOS').toUpperCase() || 'NOS';
-  const size = parts.length >= 3 ? parts[parts.length - 1] : 'NOS';
-  return { key: sku.slice(0, 9) + '.' + color, size: size || 'NOS', it: { n: parts[0] || sku.slice(0, 9), l2: d[3] || '', l3: d[1] || '', l4: d[2] || '', pt: '', gd: '', p: katPriceFb(sku) } };
-}
 const katNonSale = it => /^(paper bag|shopping bag|drawstring)\b/i.test(it.n || '') || /^ZFCB$/i.test(it.pt || '');
-/* daftar pilihan untuk pengaturan di admin katalog: semua toko, brand, zone, bin category & lokasi stok beserta qty */
-function katMeta(F) {
-  const all = katCodes(), shown = all.filter(katShown), B = new Map(), Zq = new Map(), Cq = new Map(), Lq = { wh: 0, sa: 0 }, hasBk = katHasBk();
-  for (const c of shown) { const S = App.stock[c]; for (const sku in S.items) { const e = S.items[sku]; if (isPB(sku)) continue;
-    if (e.length >= 8) bkParse(e[7]).forEach(([z, k, q]) => { Zq.set(z, (Zq.get(z) || 0) + q); Cq.set(k, (Cq.get(k) || 0) + q); });
-    else if (e.length >= 6) { Lq.wh += Math.max(0, e[3] || 0); Lq.sa += Math.max(0, e[4] || 0); }
-    const q = katQty(e, F.loc, F); if (!(q > 0)) continue; const b = katBrandOf(sku, e) || '-'; B.set(b, (B.get(b) || 0) + q); } }
-  for (const b of F.exBr) if (!B.has(b)) B.set(b, 0);
-  const ZD = { W: 'gudang', S: 'selling area', P: 'termasuk bin SA-TR-01-00', B: 'bin SA-BO lain (02, 04, 05, …)', G: 'barang baru masuk', I: 'sedang diproses', D: 'barang rusak' };
-  return {
-    stores: all.map(c => { const s = katStoreOf(c); return [c, s.name, s.city || '', sType(c) === 'bz' ? 1 : 0, s.wa ? 1 : 0, s.region || '']; }),
-    brands: [...B.entries()].sort((a, b) => (a[0] === '-') - (b[0] === '-') || b[1] - a[1]),
-    hasBk, zones: BK_ZONES.filter(([k]) => Zq.has(k) && k !== 'K').map(([k, l]) => [k, l, Zq.get(k), ZD[k] || '']), cats: BK_CATS.filter(([k]) => Cq.has(k)).map(([k, l]) => [k, l, Cq.get(k)]),
-    sabo: Zq.get('K') || 0, locs: KAT_LOCS.map(([k, l, d]) => [k, l, Lq[k], d]),
-    cfg: { ex: katStoreCfg().ex, noBz: katStoreCfg().noBz, exBr: F.exBr, loc: F.loc, z: F.z.filter(k => k !== 'K'), c: F.c, sabo: F.sabo, from: katRemoteOn() ? 'admin' : 'hub' }
-  };
-}
 function katalogBuild() {
   const M = App.mst;
   if (!M || M.status !== 'ok' || !M.master || !M.master.items) throw new Error('Master artikel belum termuat. Upload Master Artikel di Kelola data atau tekan Muat ulang.');
   const MI = M.master.items, PI = (M.promo && M.promo.items) || {}, PH = M.photo || {};
   const codes = katCodes().filter(katShown);
   if (!codes.length) throw new Error(katCodes().length ? 'Semua toko disembunyikan di pengaturan katalog. Centang minimal satu toko.' : 'Belum ada data stok. Upload Export by Bin dulu.');
-  const agg = new Map(), artBy = new Map(), ex = { nomaster: 0, zero: 0, nonsale: 0, brand: 0, fb: 0, nmBr: {} }, used = new Set(), KF = katFilt(), FB = {}, BR = new Map();
+  const agg = new Map(), artBy = new Map(), ex = { nomaster: 0, zero: 0, nonsale: 0, brand: 0 }, used = new Set(), KF = katFilt();
   let stockDate = '';
   for (const c of codes) {
     const S = App.stock[c]; if (S.date && S.date > stockDate) stockDate = S.date;
@@ -2265,20 +2169,13 @@ function katalogBuild() {
       /* stok jual: gudang (Available Qty) + selling area; data format lama memakai total stok */
       const q = katQty(e, KF.loc, KF);
       if (!(q > 0) || isPB(sku)) continue;
-      const brand = katBrandOf(sku, e) || '-';
-      if (KF.exBr.length && KF.exBr.includes(brand)) { ex.brand += q; continue; }
-      let key = M.sku && M.sku.get(sku), it = key ? MI[key] : null, size = '';
-      if (!it && brand !== '-' && brand !== 'EIGER') {
-        /* brand lain (mis. OUTLIVE) yang belum ada di Master Artikel: pakai nama & kategori dari data SKU Hub */
-        const fb = katItemFb(sku);
-        if (fb) { key = fb.key; it = FB[key] || (FB[key] = Object.assign(fb.it, { a: {} })); if (!(it.p > 0)) it.p = fb.it.p; it.a[sku] = fb.size; size = fb.size; }
-      }
-      if (!it) { ex.nomaster += q; ex.nmBr[brand] = (ex.nmBr[brand] || 0) + q; continue; }
+      if (KF.exBr.length && KF.exBr.includes(katBrandOf(sku, e) || '-')) { ex.brand += q; continue; }
+      const key = M.sku && M.sku.get(sku);
+      if (!key || !MI[key]) { ex.nomaster += q; continue; }
+      const it = MI[key];
       if (katNonSale(it)) { ex.nonsale += q; continue; }
       if (!(it.p > 0)) { ex.zero += q; continue; }
-      if (FB[key]) ex.fb += q;
-      if (brand !== '-' && !BR.has(key.slice(0, 9))) BR.set(key.slice(0, 9), brand);
-      if (!size) size = (it.a && it.a[sku]) || 'NOS';
+      const size = (it.a && it.a[sku]) || 'NOS';
       used.add(c);
       let m1 = agg.get(key); if (!m1) agg.set(key, m1 = new Map());
       let m2 = m1.get(c); if (!m2) m1.set(c, m2 = new Map());
@@ -2293,8 +2190,8 @@ function katalogBuild() {
   const sIdx = new Map(stores.map((s, i) => [s.code, i]));
   const byGen = new Map(); let noPhoto = 0, totalQty = 0, promoColors = 0;
   agg.forEach((m1, key) => {
-    const it = MI[key] || FB[key], dot = key.indexOf('.'), g = key.slice(0, dot), k = key.slice(dot + 1);
-    const pr = PI[key] || null, tr = pr && pr.t ? pr.t : 0, d = pr && !(tr === 2) && pr.d > 0 && pr.d < 100 ? Math.round(pr.d) : 0;
+    const it = MI[key], dot = key.indexOf('.'), g = key.slice(0, dot), k = key.slice(dot + 1);
+    const pr = PI[key] || null, d = pr && pr.d > 0 && pr.d < 100 ? Math.round(pr.d) : 0;
     const sizes = new Set(); m1.forEach(m2 => m2.forEach((q, s) => sizes.add(s)));
     const sz = katSortSizes([...sizes]);
     const st = []; let colorQty = 0;
@@ -2303,38 +2200,25 @@ function katalogBuild() {
     const im = PH.items && PH.items[g] && PH.items[g].c && PH.items[g].c[k] ? PH.items[g].c[k].slice(0, 4) : [];
     if (!im.length) noPhoto++;
     let prod = byGen.get(g);
-    if (!prod) { prod = { g, n: it.n || g, l2: it.l2 || '', l3: it.l3 || '', l4: it.l4 || '', pt: it.pt || '', gd: it.gd || '', c: [], _q: 0, _d: 0 }; if (BR.get(g)) prod.b = BR.get(g); byGen.set(g, prod); }
+    if (!prod) { prod = { g, n: it.n || g, l2: it.l2 || '', l3: it.l3 || '', l4: it.l4 || '', pt: it.pt || '', gd: it.gd || '', c: [], _q: 0, _d: 0 }; byGen.set(g, prod); }
     const ab = artBy.get(key) || new Map();
     const arts = sz.map(s => [...(ab.get(s) || [])].sort().map(x => x.startsWith(g) ? x.slice(g.length) : x).join('/'));
     const col = { k, p: it.p, d, im, sz, a: arts, st, _q: colorQty };
-    /* t 1 = beli 1/beli 2 di semua toko (d = diskon beli 1); t 2 = beli 1/beli 2 hanya di Bazaar & Factory Store (d = 0 di toko reguler) */
-    if (tr) { col.t = tr; if (tr === 2) col.r = 'DC'; promoColors++; }
-    else if (d > 0) { promoColors++; if (pr.c === 'D') col.r = 'DC'; }
-    prod.c.push(col); prod._q += colorQty; prod._d = Math.max(prod._d, d, tr ? 1 : 0);
+    if (d > 0) { promoColors++; if (pr.c === 'D') col.r = 'DC'; }
+    prod.c.push(col); prod._q += colorQty; prod._d = Math.max(prod._d, d);
   });
   const items = [...byGen.values()].sort((a, b) => b._d - a._d || b._q - a._q);
-  /* produk terlaris 30 hari terakhir di toko yang tampil (hanya urutan generic, tanpa jumlah) */
-  const top = [];
-  try {
-    const to = todayISO(), from = addDays(to, -30), cs = new Set(codes), sold = new Map();
-    for (const l of App.lines || []) { if (!(l.q > 0) || l.d < from || l.d > to || !cs.has(l.s) || isPB(l.sku) || !lineOk(l)) continue; const g = artOf(l.sku); if (byGen.has(g)) sold.set(g, (sold.get(g) || 0) + l.q); }
-    [...sold.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).forEach(([g]) => top.push(g));
-  } catch (e) { }
   items.forEach(p => { p.c.sort((a, b) => b._q - a._q); p.c.forEach(c => delete c._q); delete p._q; delete p._d; });
   const P = M.promo || {};
-  const SP = P.tier ? { label: `Beli 1 diskon ${P.tier.d1}%, Beli 2 diskon ${P.tier.d2}%`, d1: P.tier.d1, d2: P.tier.d2 } : KAT_SP;
-  const katalog = { v: 1, stockDate: stockDate || todayISO(), generated: new Date().toISOString(), promo: Object.assign({ title: P.title || '', period: P.period || '' }, P.end ? { end: P.end } : {}), all: true,
-    adminVersion: KAT_VERSION, source: 'hub', bases: PH.bases || [MST_IMG_BASE], sp: SP, stores, items, top, meta: katMeta(KF) };
-  return { katalog, stats: { products: items.length, promo: items.filter(p => p.c.some(c => c.d > 0 || c.t)).length, colors: agg.size, promoColors, stores: stores.length, qty: totalQty, noPhoto, ex } };
+  const katalog = { v: 1, stockDate: stockDate || todayISO(), generated: new Date().toISOString(), promo: { title: P.title || '', period: P.period || '' }, all: true,
+    adminVersion: KAT_VERSION, source: 'hub', bases: PH.bases || [MST_IMG_BASE], sp: KAT_SP, stores, items };
+  return { katalog, stats: { products: items.length, promo: items.filter(p => p.c.some(c => c.d > 0)).length, colors: agg.size, promoColors, stores: stores.length, qty: totalQty, noPhoto, ex } };
 }
 async function katalogPublish(say) {
   say = say || (m => { const el = $('#katMsg'); if (el) el.textContent = m; });
   if (!Object.keys(App.stock || {}).length || !App.stockLoaded) { say('Katalog: memuat data stok…'); await loadStock(); }
   if (App.mst.status !== 'ok') { say('Katalog: memuat master artikel, foto & promo…'); await loadMaster(true); }
   if (!App.katCfg) { say('Katalog: memuat pengaturan toko…'); await katCfgLoad(); }
-  await katRemoteLoad();
-  /* penjualan 30 hari terakhir untuk "Produk terlaris" (dan harga cadangan artikel di luar Master Artikel) */
-  try { say('Katalog: memuat penjualan 30 hari terakhir…'); const to = todayISO(); await ensureMonths(addDays(to, -30), to); } catch (e) { }
   say('Katalog: menyusun produk…');
   const { katalog, stats } = katalogBuild();
   say(`Katalog: menerbitkan ${fmtN(stats.products)} produk di ${stats.stores} toko…`);
@@ -2346,14 +2230,13 @@ const katAutoOn = () => { try { return localStorage.getItem('hub_kat_auto') !== 
 async function katInfoLoad() {
   const el = $('#katInfo'); if (!el) return;
   try { await katCfgLoad(); } catch (e) { App.katInfoErr = errMsg(e); }
-  await katRemoteLoad();
-  katInfoPaint(); katRemotePaint();
+  katInfoPaint();
   try { if (!App.stockLoaded) await loadStock(); } catch (e) { }
   katStoresPaint(); katFiltPaint();
 }
 function katStoresPaint() {
   const el = $('#katStores'); if (!el) return;
-  const C = katStoreCfg(), codes = katCodes();
+  const C = App.katCfg || { ex: [], noBz: false }, codes = katCodes();
   if (!codes.length) { el.innerHTML = '<p class="small muted" style="margin:6px 0 0">Daftar toko muncul setelah data stok termuat.</p>'; return; }
   const rows = codes.map(c => ({ c, s: katStoreOf(c), bz: sType(c) === 'bz' })).sort((a, b) => KAT_REGIONS.indexOf(a.s.region) - KAT_REGIONS.indexOf(b.s.region) || a.s.name.localeCompare(b.s.name));
   const on = rows.filter(r => katShown(r.c)).length;
@@ -2393,17 +2276,9 @@ function katFiltPaint() {
       <div class="kf-br">${br.map(([b, q]) => box('data-katbr', b, b === '-' ? 'Tanpa info brand' : b, q, !F.exBr.includes(b))).join('')}</div></div></div>
     <p class="small muted" style="margin:10px 0 0">Angka = Available Qty di toko yang tampil di katalog. Perubahan tersimpan otomatis untuk semua admin; klik <b>Terbitkan katalog sekarang</b> supaya langsung berlaku di halaman customer.</p>`;
 }
-const katFiltToSet = F => ({ katExBrand: F.exBr, katLoc: F.loc, katZones: F.z.filter(k => k !== 'K'), katCats: F.c, katSabo: F.sabo });
 async function katFiltSave(patch) {
-  const wasRemote = katRemoteOn(), SC = katStoreCfg();
-  const S = Object.assign({}, SET(), katFiltToSet(katFilt()), patch, { katAt: new Date().toISOString() }); App.settings = S; App.cache = {};
-  if (wasRemote) App.katCfg = SC;
-  katFiltPaint(); katStoresPaint(); katRemotePaint();
-  try {
-    await apiPost({ a: 'config', key: 'settings', value: S });
-    if (wasRemote) { const r = await apiPost({ a: 'katCfg', ex: SC.ex, noBz: SC.noBz }); App.katCfg = r.cfg || SC; }
-    toast('Filter katalog tersimpan');
-  } catch (e) { toast('Gagal menyimpan filter katalog: ' + errMsg(e), 5000); }
+  const S = Object.assign({}, SET(), patch); App.settings = S; App.cache = {}; katFiltPaint();
+  try { await apiPost({ a: 'config', key: 'settings', value: S }); toast('Filter katalog tersimpan'); } catch (e) { toast('Gagal menyimpan filter katalog: ' + errMsg(e), 5000); }
 }
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.dataset) return;
   if (t.dataset.katloc) { const F = katFilt(), L = new Set(F.loc); if (t.checked) L.add(t.dataset.katloc); else L.delete(t.dataset.katloc);
@@ -2417,24 +2292,10 @@ document.addEventListener('click', e => { const sw = e.target && e.target.closes
 document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-katbrall]'); if (!b) return;
   const all = [...document.querySelectorAll('[data-katbr]')].map(i => i.dataset.katbr); katFiltSave({ katExBrand: b.dataset.katbrall === '1' ? [] : all }); });
 async function katCfgSave(C) {
-  const wasRemote = katRemoteOn(), F = katFilt();
-  App.katCfg = C;
-  if (wasRemote) App.settings = Object.assign({}, SET(), katFiltToSet(F));
-  App.settings = Object.assign({}, SET(), { katAt: new Date().toISOString() }); App.cache = {};
-  katStoresPaint(); katFiltPaint(); katRemotePaint();
-  try {
-    const r = await apiPost({ a: 'katCfg', ex: C.ex, noBz: C.noBz }); App.katCfg = r.cfg || C;
-    await apiPost({ a: 'config', key: 'settings', value: SET() });
-    toast('Pengaturan toko katalog tersimpan');
-  } catch (e) { toast('Gagal menyimpan pengaturan: ' + errMsg(e), 5000); }
+  App.katCfg = C; katStoresPaint(); katFiltPaint();
+  try { const r = await apiPost({ a: 'katCfg', ex: C.ex, noBz: C.noBz }); App.katCfg = r.cfg || C; toast('Pengaturan toko katalog tersimpan'); }
+  catch (e) { toast('Gagal menyimpan pengaturan: ' + errMsg(e), 5000); }
   katStoresPaint();
-}
-function katRemotePaint() {
-  const el = $('#katRemote'); if (!el) return;
-  const R = App.katRemote;
-  if (!katRemoteOn()) { el.innerHTML = ''; return; }
-  const at = new Date(R.at), when = isNaN(at) ? '' : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  el.innerHTML = `<div class="note" style="margin-top:10px">Pengaturan toko, brand &amp; lokasi stok di bawah ini terakhir diubah dari <b>admin katalog</b> (${esc(when)}). Mengubah centang di sini akan menjadi pengaturan terbaru.</div>`;
 }
 function katInfoPaint() {
   const el = $('#katInfo'); if (!el) return;
@@ -2447,12 +2308,12 @@ function katInfoPaint() {
       <div class="pt-tile"><span>Stok per</span><b>${esc(fmtDateS(I.stockDate))}</b><small>${fmtN(I.stores)} toko</small></div>
       <div class="pt-tile"><span>Produk tampil</span><b>${fmtN(I.products)}</b><small>${I.stats ? fmtN(I.stats.promo) + ' produk promo' : ''}</small></div>
       ${I.stats ? `<div class="pt-tile"><span>Warna tanpa foto</span><b>${fmtN(I.stats.noPhoto)}</b><small>dari ${fmtN(I.stats.colors)} warna</small></div>` : ''}
-    </div>${ex && (ex.nomaster || ex.zero || ex.nonsale || ex.brand) ? `<p class="small muted" style="margin:8px 0 0">Tidak ditampilkan ke customer: ${fmtN(ex.nomaster)} pcs tidak ada di Master Artikel, ${fmtN(ex.zero)} pcs tanpa harga, ${fmtN(ex.nonsale)} pcs barang non-jual${ex.brand ? `, ${fmtN(ex.brand)} pcs brand disembunyikan` : ''}.${ex.nmBr && Object.keys(ex.nmBr).filter(b => b !== '-' && b !== 'EIGER').length ? ` Brand di luar Master Artikel yang belum tampil: ${Object.entries(ex.nmBr).filter(([b]) => b !== '-' && b !== 'EIGER').map(([b, q]) => esc(b) + ' ' + fmtN(q) + ' pcs').join(', ')}.` : ''}${ex.fb ? ` ${fmtN(ex.fb)} pcs brand lain (mis. OUTLIVE) ditampilkan memakai nama & kategori dari data SKU Hub.` : ''}</p>` : ''}`;
+    </div>${ex && (ex.nomaster || ex.zero || ex.nonsale || ex.brand) ? `<p class="small muted" style="margin:8px 0 0">Tidak ditampilkan ke customer: ${fmtN(ex.nomaster)} pcs tidak ada di Master Artikel, ${fmtN(ex.zero)} pcs tanpa harga, ${fmtN(ex.nonsale)} pcs barang non-jual${ex.brand ? `, ${fmtN(ex.brand)} pcs brand disembunyikan` : ''}.</p>` : ''}`;
 }
 function katalogCard() {
   setTimeout(katInfoLoad, 0);
   return `<section class="card" id="katCard"><div class="card-h"><h3>Katalog Produk untuk customer</h3><p class="small muted">Dibuat otomatis dari Export by Bin, Master Artikel, Master Foto &amp; List Artikel Promo yang diupload di sini. Banner promo tetap diatur di admin katalog.</p></div>
-    <div id="katInfo"><p class="small muted" style="margin:0">Memuat status katalog…</p></div><div id="katRemote"></div>
+    <div id="katInfo"><p class="small muted" style="margin:0">Memuat status katalog…</p></div>
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:700">Toko yang ditampilkan di katalog <span class="muted" id="katStSum"></span></summary><div id="katStores"><p class="small muted" style="margin:6px 0 0">Memuat daftar toko…</p></div></details>
     <details style="margin-top:8px"><summary class="small" style="cursor:pointer;font-weight:700">Brand & lokasi stok yang ditampilkan <span class="muted" id="katFSum"></span></summary><div id="katFilt"><p class="small muted" style="margin:6px 0 0">Memuat…</p></div></details>
     <label class="small" style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" id="katAuto" ${katAutoOn() ? 'checked' : ''}> Terbitkan otomatis setiap kali Export by Bin, Master Artikel, Master Foto, atau List Promo disimpan</label>
@@ -4191,6 +4052,95 @@ function tyVal(c, iso) {
 }
 const lyDate = (iso, basis) => { if (basis === 'dow') return addDays(iso, -364); const y = +iso.slice(0, 4) - 1, md = iso.slice(5); return md === '02-29' ? y + '-02-28' : y + '-' + md; };
 const lyVal = (c, iso, basis) => { const v = App.daily && App.daily.map.get(c + '|' + lyDate(iso, basis)); return v == null ? null : v; };
+/* Growth: transaksi, basket, UPT, MC Lv2/3/4 & promo vs bulan yang sama tahun lalu (butuh Item DSR kedua tahun) */
+/* nama promo tanpa awalan bulan-tahun (NOV25 / DES26 ...) supaya program yang sama bisa dibandingkan antar tahun */
+const gwPromoKey = n => String(n).replace(/^(JAN|FEB|MAR|APR|MAY|MEI|JUN|JUL|AUG|AGU|AGT|AGS|SEP|OCT|OKT|NOV|DEC|DES)[\s_-]?(20)?\d{2}[\s_-]+/i, '').replace(/\s+/g, ' ').trim() || String(n);
+function gwDetail(o) {
+  const U = App.ui, yL = +o.y - 1, lyM = yL + o.m.slice(4);
+  const out = { kpi: '', mc: '', pr: '' };
+  if (!o.dM.length) return out;
+  const lyDs = o.dM.map(d => lyDate(d, o.basis)), lyFrom = lyDs.reduce((a, b) => b < a ? b : a), lyTo = lyDs.reduce((a, b) => b > a ? b : a);
+  const need = []; for (let mm = lyFrom.slice(0, 7); mm <= lyTo.slice(0, 7); mm = addMonths(mm, 1)) if (App.index.sales[mm] && !App.loaded.has(mm)) need.push(mm);
+  if (App.index.sales[o.m] && !App.loaded.has(o.m)) need.push(o.m);
+  if (need.length) {
+    if (!U.gwLoading) { U.gwLoading = 1; Promise.all(need.map(loadMonth)).then(() => { U.gwLoading = 0; if (App.page === 'growth') render(); }, () => { U.gwLoading = 0; }); }
+    out.kpi = `<section class="card"><div class="loading" style="min-height:90px"><span class="spin"></span>Memuat Item DSR ${fmtMonth(o.m)} & ${fmtMonth(lyM)} untuk growth transaksi, basket, UPT, MC & promo…</div></section>`; return out;
+  }
+  const ss = o.ss, lyLines = linesIn(lyFrom, lyTo).filter(l => ss.has(l.s));
+  if (!lyLines.length) {
+    out.kpi = `<div class="note"><b>Growth transaksi, basket size, UPT, MC & promo</b> butuh Item DSR <b>${fmtMonth(lyM)}</b> (bulan yang sama tahun lalu). ${App.admin ? 'Upload Item DSR ' + fmtMonth(lyM) + ' di Kelola data, nanti bagian ini otomatis muncul.' : 'Admin belum mengunggah Item DSR ' + fmtMonth(lyM) + '.'}</div>`; return out;
+  }
+  /* hanya pasangan tanggal yang ada datanya di kedua tahun, supaya sebanding */
+  const lyHave = new Set(lyLines.map(l => l.d)), pairs = o.dM.filter(d => lyHave.has(lyDate(d, o.basis)));
+  const tySet = new Set(pairs), lySet = new Set(pairs.map(d => lyDate(d, o.basis)));
+  const TY = linesIn(o.dM[0], o.D).filter(l => tySet.has(l.d) && ss.has(l.s)), LY = lyLines.filter(l => lySet.has(l.d));
+  const miss = o.dM.length - pairs.length;
+  const stat = L => { const trx = new Set(); let q = 0, v = 0; for (const l of L) { v += VAL(l); if (!isPB(l.sku)) q += l.q; if (l.q > 0) trx.add(l.s + l.d + l.o); } const n = trx.size; return { v, q, n, bs: n ? v / n : null, upt: n ? q / n : null }; };
+  const gr = (t, l) => t != null && l ? t / l - 1 : null;
+  const gsp = g => g == null ? '<span class="muted">–</span>' : `<b style="color:${g >= 0 ? '#13806F' : '#C0392B'}">${g >= 0 ? '+' : ''}${fmtPct(g, 1)}</b>`;
+  const tile = (lbl, g, a, b) => `<div class="pt-tile" style="background:${g == null ? '#0F3192' : g >= 0 ? '#13806F' : '#C0392B'}"><span>${lbl}</span><b>${g == null ? '–' : (g >= 0 ? '+' : '') + fmtPct(g, 1)}</b><small style="color:#fff;opacity:.92">${a} vs ${b}</small></div>`;
+  const T = stat(TY), L = stat(LY), up = x => x == null ? '–' : fmtX(x, 2), rng = `${fmtDateS(pairs[0])}–${fmtDateS(pairs[pairs.length - 1])}`;
+  const vl = isNet() ? 'netto' : 'gross';
+  /* per toko */
+  const byS = new Map(); for (const l of TY) { (byS.get(l.s) || byS.set(l.s, { t: [], l: [] }).get(l.s)).t.push(l); } for (const l of LY) { (byS.get(l.s) || byS.set(l.s, { t: [], l: [] }).get(l.s)).l.push(l); }
+  const srows = [...byS.entries()].map(([c, x]) => { const a = stat(x.t), b = stat(x.l); return { c, name: sName(c), tn: a.n, ln: b.n, gn: gr(a.n, b.n), tb: a.bs, lb: b.bs, gb: gr(a.bs, b.bs), tu: a.upt, lu: b.upt, gu: gr(a.upt, b.upt), gv: gr(a.v, b.v) }; });
+  out.kpi = `<section class="card"><div class="card-h"><h3>Transaksi, basket size & UPT vs ${yL}</h3><p class="small muted">MTD ${rng} ${o.y} vs tanggal sebanding ${yL} · dari Item DSR (${vl})</p></div>
+    ${miss ? `<div class="note" style="margin:0 0 10px">${miss} tanggal belum ada Item DSR ${yL}-nya, jadi tidak ikut dibandingkan.</div>` : ''}
+    <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+      ${tile('Sales (DSR)', gr(T.v, L.v), fmtRpS(T.v), fmtRpS(L.v))}${tile('Transaksi', gr(T.n, L.n), fmtN(T.n), fmtN(L.n))}${tile('Basket size', gr(T.bs, L.bs), fmtRpS(T.bs || 0), fmtRpS(L.bs || 0))}${tile('UPT', gr(T.upt, L.upt), up(T.upt), up(L.upt))}${tile('Qty', gr(T.q, L.q), fmtN(T.q) + ' pcs', fmtN(L.q))}</div>
+    ${srows.length > 1 ? `<details class="gw-more" style="margin-top:10px"><summary class="small" style="cursor:pointer;font-weight:700">Lihat per toko (${srows.length})</summary><div id="gwKpiT" style="margin-top:8px">${tbl('gwKpi', { rows: srows, sort: { k: 'gn', dir: 'asc' }, limit: 40, cols: [
+      { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
+      { k: 'tn', label: 'Trx ' + o.y, r: 1, h: r => fmtN(r.tn) }, { k: 'ln', label: 'Trx ' + yL, r: 1, h: r => fmtN(r.ln) }, { k: 'gn', label: 'Δ Trx', r: 1, h: r => gsp(r.gn) },
+      { k: 'tb', label: 'Basket ' + o.y, r: 1, h: r => r.tb == null ? '–' : fmtRpS(r.tb) }, { k: 'lb', label: 'Basket ' + yL, r: 1, h: r => r.lb == null ? '–' : fmtRpS(r.lb) }, { k: 'gb', label: 'Δ Basket', r: 1, h: r => gsp(r.gb) },
+      { k: 'tu', label: 'UPT ' + o.y, r: 1, h: r => up(r.tu) }, { k: 'lu', label: 'UPT ' + yL, r: 1, h: r => up(r.lu) }, { k: 'gu', label: 'Δ UPT', r: 1, h: r => gsp(r.gu) },
+      { k: 'gv', label: 'Δ Sales', r: 1, h: r => gsp(r.gv) }] })}</div></details>` : ''}
+    <p class="small muted" style="margin:8px 0 0">Transaksi = jumlah nota berisi barang terjual · Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi. Sales di sini dari Item DSR, bisa sedikit berbeda dengan angka growth di atas yang memakai gross semua item.</p></section>`;
+  /* MC Lv2 / Lv3 / Lv4 */
+  const lvl = ['c2', 'c3', 'c4'].includes(U.gwMc) ? U.gwMc : 'c3', LV = { c2: 'MC Lv.2', c3: 'MC Lv.3', c4: 'MC Lv.4' };
+  const M = new Map(); const add = (l, k) => { if (isPB(l.sku)) return; const key = artInfo(artOf(l.sku))[lvl] || '(tanpa MC)'; const x = M.get(key) || M.set(key, { k: key, tv: 0, lv: 0, tq: 0, lq: 0 }).get(key); x[k + 'v'] += VAL(l); x[k + 'q'] += l.q; };
+  for (const l of TY) add(l, 't'); for (const l of LY) add(l, 'l');
+  const mT = [...M.values()].reduce((a, x) => a + x.tv, 0), mL = [...M.values()].reduce((a, x) => a + x.lv, 0);
+  const mrows = [...M.values()].map(x => ({ ...x, g: gr(x.tv, x.lv), sh: mT ? x.tv / mT : 0, shL: mL ? x.lv / mL : 0, ctb: mL ? (x.tv - x.lv) / mL : null }));
+  const ups = mrows.filter(x => x.tv > x.lv).sort((a, b) => (b.tv - b.lv) - (a.tv - a.lv)).slice(0, 3), dns = mrows.filter(x => x.tv < x.lv).sort((a, b) => (a.tv - a.lv) - (b.tv - b.lv)).slice(0, 3);
+  const nm = x => `<b>${esc(x.k)}</b> (${x.tv - x.lv >= 0 ? '+' : '−'}${fmtRpS(Math.abs(x.tv - x.lv))}${x.g != null ? ', ' + (x.g >= 0 ? '+' : '') + fmtPct(x.g, 0) : ', baru'})`;
+  out.mc = `<section class="card"><div class="card-h" style="flex-wrap:wrap;gap:8px"><div><h3>Growth per kategori (MC)</h3><p class="small muted">MTD ${rng} · ${o.y} vs ${yL} · tanpa paper bag & item non-produk</p></div>
+      <div class="seg" role="tablist" aria-label="Level MC" style="margin-left:auto">${Object.keys(LV).map(k => `<button data-gwmc="${k}" class="${lvl === k ? 'on' : ''}">${LV[k]}</button>`).join('')}</div></div>
+    ${ups.length || dns.length ? `<div class="gw-why small" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;margin-bottom:10px">
+      ${ups.length ? `<div style="background:#E7F5F1;border-radius:10px;padding:8px 10px">▲ <b>Pendorong naik:</b> ${ups.map(nm).join(', ')}</div>` : ''}
+      ${dns.length ? `<div style="background:#FBEAEA;border-radius:10px;padding:8px 10px">▼ <b>Penyebab turun:</b> ${dns.map(nm).join(', ')}</div>` : ''}</div>` : ''}
+    ${tbl('gwMc' + lvl, { rows: mrows, sort: { k: 'tv', dir: 'desc' }, limit: 15, cols: [
+      { k: 'k', label: LV[lvl], h: r => `<span class="nm">${esc(r.k)}</span>` },
+      { k: 'tv', label: 'Sales ' + o.y, r: 1, h: r => fmtRpS(r.tv) }, { k: 'lv', label: 'Sales ' + yL, r: 1, h: r => fmtRpS(r.lv) }, { k: 'g', label: 'Growth', r: 1, h: r => r.lv ? gsp(r.g) : '<span class="small" style="color:var(--info)">baru</span>' },
+      { k: 'ctb', label: 'Kontribusi ke growth', r: 1, h: r => r.ctb == null ? '–' : gsp(r.ctb) },
+      { k: 'sh', label: 'Porsi ' + o.y, r: 1, h: r => fmtPct(r.sh, 1) + `<span class="sub">${yL}: ${fmtPct(r.shL, 1)}</span>` },
+      { k: 'tq', label: 'Qty ' + o.y, r: 1, h: r => fmtN(r.tq) + `<span class="sub">${yL}: ${fmtN(r.lq)}</span>` }] })}
+    <p class="small muted" style="margin:8px 0 0">Kontribusi ke growth = selisih sales kategori ÷ total sales ${yL}. Jumlah semua kontribusi = growth total kategori (${gsp(gr(mT, mL))}).</p></section>`;
+  /* promo tahun ini vs tahun lalu */
+  const lyLegacy = LY.every(l => l.pn === undefined);
+  const P = new Map(); const pt = { t: 0, l: 0, tp: 0, lp: 0, td: 0, ld: 0 };
+  const padd = (l, k) => { const v = VAL(l); pt[k] += v; if (!l.pn) return; pt[k + 'p'] += v; pt[k + 'd'] += (l.disc || l.pv || 0); const pk = gwPromoKey(l.pn); const x = P.get(pk) || P.set(pk, { k: pk, tv: 0, lv: 0, tq: 0, lq: 0, ts: new Set(), ls: new Set() }).get(pk); x[k + 'v'] += v; if (!isPB(l.sku)) x[k + 'q'] += l.q; x[k + 's'].add(l.s); };
+  for (const l of TY) padd(l, 't'); for (const l of LY) padd(l, 'l');
+  const shT = pt.t ? pt.tp / pt.t : null, shL = pt.l ? pt.lp / pt.l : null, nT = [...P.values()].filter(x => x.tv).length, nL = [...P.values()].filter(x => x.lv).length;
+  const prows = [...P.values()].map(x => ({ k: x.k, tv: x.tv, lv: x.lv, g: x.tv && x.lv ? x.tv / x.lv - 1 : null, sT: pt.t ? x.tv / pt.t : 0, sL: pt.l ? x.lv / pt.l : 0, tq: x.tq, lq: x.lq, ns: Math.max(x.ts.size, x.ls.size), when: x.tv && x.lv ? 'both' : x.tv ? 'ty' : 'ly' }));
+  const pts = (a, b) => a == null || b == null ? '' : ` · ${a - b >= 0 ? '+' : '−'}${fmtX(Math.abs(a - b) * 100, 1)} pt`;
+  out.pr = `<section class="card"><div class="card-h"><h3>Promo ${MONL[+o.m.slice(5) - 1]} ${o.y} vs ${MONL[+o.m.slice(5) - 1]} ${yL}</h3><p class="small muted">MTD ${rng} · tanggal sebanding</p></div>
+    ${lyLegacy ? `<div class="note">Item DSR ${fmtMonth(lyM)} diupload dengan versi lama yang belum menyimpan nama promo. Upload ulang Item DSR ${fmtMonth(lyM)} sekali di Kelola data supaya promo tahun lalu bisa dibandingkan.</div>` : `
+    <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+      ${tile('Sales promo', gr(pt.tp, pt.lp), fmtRpS(pt.tp), fmtRpS(pt.lp))}
+      ${tile('Sales non-promo', gr(pt.t - pt.tp, pt.l - pt.lp), fmtRpS(pt.t - pt.tp), fmtRpS(pt.l - pt.lp))}
+      <div class="pt-tile"><span>Porsi promo</span><b>${shT == null ? '–' : fmtPct(shT, 1)}</b><small>${yL}: ${shL == null ? '–' : fmtPct(shL, 1)}${pts(shT, shL)}</small></div>
+      <div class="pt-tile"><span>Program promo aktif</span><b>${fmtN(nT)}</b><small>${yL}: ${fmtN(nL)} program</small></div>
+      <div class="pt-tile" style="background:#0B1B4A"><span>Diskon promo</span><b>${fmtRpS(pt.td)}</b><small>${yL}: ${fmtRpS(pt.ld)}</small></div></div>
+    <div class="seg" role="group" aria-label="Filter promo" style="margin:10px 0 8px">${[['', 'Semua'], ['both', 'Ada di kedua tahun'], ['ty', 'Hanya ' + o.y], ['ly', 'Hanya ' + yL]].map(([k, t]) => `<button data-gwpf="${k}" class="${(U.gwPf || '') === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    ${tbl('gwPr', { rows: prows.filter(r => !U.gwPf || r.when === U.gwPf), sort: { k: 'tv', dir: 'desc' }, limit: 15, empty: 'Tidak ada promo untuk filter ini.', cols: [
+      { k: 'k', label: 'Promo', h: r => `<span class="nm">${esc(r.k)}</span><span class="sub">${r.when === 'both' ? 'ada di ' + o.y + ' & ' + yL : r.when === 'ty' ? 'hanya ' + o.y : 'hanya ' + yL} · ${r.ns} toko</span>` },
+      { k: 'tv', label: 'Sales ' + o.y, r: 1, h: r => r.tv ? fmtRpS(r.tv) + `<span class="sub">${fmtPct(r.sT, 1)} dari sales</span>` : '–' },
+      { k: 'lv', label: 'Sales ' + yL, r: 1, h: r => r.lv ? fmtRpS(r.lv) + `<span class="sub">${fmtPct(r.sL, 1)} dari sales</span>` : '–' },
+      { k: 'g', label: 'Growth', r: 1, h: r => gsp(r.g) },
+      { k: 'tq', label: 'Qty ' + o.y, r: 1, h: r => fmtN(r.tq) + `<span class="sub">${yL}: ${fmtN(r.lq)}</span>` }] })}
+    <p class="small muted" style="margin:8px 0 0">Promo dicocokkan berdasarkan nama promo di Item DSR tanpa awalan bulan-tahun (mis. NOV25 / NOV26). Nama program yang berganti tiap tahun tampil di "Hanya ${o.y}" / "Hanya ${yL}"; bandingkan lewat porsi promo & sales promo di atas.</p>`}</section>`;
+  return out;
+}
 function pageGrowth(view) {
   const U = App.ui;
   if (!App.daily) { view.innerHTML = '<div class="loading"><span class="spin"></span>Mengambil data sales tahun lalu…</div>'; loadDaily().then(render).catch(e => { view.innerHTML = `<div class="empty-state"><h2>Gagal memuat data tahun lalu</h2><p class="muted">${esc(errMsg(e))}</p></div>`; }); return; }
@@ -4220,6 +4170,7 @@ function pageGrowth(view) {
   const use = lfl ? rows.filter(r => !r.isNew && !r.closed) : rows;
   const tot = { c: '', name: 'TOTAL ' + (lfl ? '(like-for-like)' : 'JATENG 01') };
   for (const k of ['d', 'm', 'y']) { tot[k + 'T'] = use.reduce((a, r) => a + (r[k + 'T'] || 0), 0); tot[k + 'L'] = use.reduce((a, r) => a + (r[k + 'L'] || 0), 0); tot[k + 'G'] = tot[k + 'L'] ? tot[k + 'T'] / tot[k + 'L'] - 1 : null; }
+  const DT = gwDetail({ D, m, y, dM, basis, ss: new Set(use.map(r => r.c)) });
   setHead('Growth vs Tahun Lalu', `Acuan ${fmtDate(D)} vs ${fmtDate(lyDate(D, basis))} · ${basis === 'dow' ? 'hari yang sama (364 hari sebelumnya)' : 'tanggal yang sama'} · gross semua item`);
   const st = U.gwSort || { k: 'yT', dir: 'desc' };
   const srt = use.slice().sort((a, b) => { const x = a[st.k], z = b[st.k]; const r = typeof x === 'string' ? String(x).localeCompare(String(z), 'id') : (x ?? -Infinity) - (z ?? -Infinity); return st.dir === 'asc' ? r : -r; });
@@ -4237,6 +4188,7 @@ function pageGrowth(view) {
     ${emptyMonthsNote(emptyMonths(missTY, D), App.admin)}
     ${missTY.length ? `<div class="note">Sales tahun ini belum ada untuk ${missTY.length} hari di ${y} (mis. ${missTY.slice(0, 3).map(fmtDateS).join(', ')}${missTY.length > 3 ? ', …' : ''}). ${comp ? `Growth MTD & YTD sementara hanya membandingkan <b>${dY.length} tanggal yang sudah ada datanya</b> dengan tanggal yang sama tahun lalu.` : 'Tanggal yang belum ada datanya dihitung 0, sehingga growth bisa terlihat minus.'} Agar YTD utuh, upload Item DSR historis atau file sales harian ${y} dengan format yang sama seperti data tahun lalu.</div>` : ''}
     <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">${tile('Growth harian · ' + fmtDateS(D), tot.dG, tot.dT, tot.dL)}${tile('Growth MTD · ' + MONL[+m.slice(5) - 1], tot.mG, tot.mT, tot.mL)}${tile('Growth YTD · ' + y, tot.yG, tot.yT, tot.yL)}</div>
+    ${DT.kpi}
     <div class="grid g2">
       <section class="card"><div class="card-h"><h3>Bulanan ${y} vs ${+y - 1}</h3><p class="small muted">bulan berjalan s/d ${fmtDateS(D)}</p></div><div class="chart-box"><canvas id="gwMon"></canvas></div></section>
       <section class="card"><div class="card-h"><h3>Harian ${fmtMonth(m)}</h3><p class="small muted">tahun ini vs tahun lalu</p></div><div class="chart-box"><canvas id="gwDay"></canvas></div></section>
@@ -4247,6 +4199,7 @@ function pageGrowth(view) {
       <tbody>${srt.map(r => `<tr data-store="${esc(r.c)}" style="cursor:pointer"><td class="nm">${esc(r.c)} · ${esc(r.name)}${r.isNew ? '<small style="color:var(--info)">toko baru · belum ada pembanding</small>' : r.closed ? '<small>tidak ada penjualan tahun ini</small>' : ''}</td>${cells(r)}</tr>`).join('')}</tbody>
       <tfoot><tr><td class="nm" style="background:#0B1B4A;color:#fff">${esc(tot.name)}</td>${cells(tot).replace(/ dpos| dneg/g, '')}</tr></tfoot></table></div>
     <p class="small muted">Tahun ini = gross dari Item DSR (semua item, termasuk paper bag & voucher, supaya sebanding dengan data tahun lalu); bila DSR tanggal itu belum ada, dipakai data sales harian yang diupload. Tahun lalu = file sales harian (Report Daily Sales). Like-for-like hanya menghitung toko yang punya penjualan di kedua tahun. "Hari sama" membandingkan dengan hari yang sama 52 minggu lalu (Sabtu vs Sabtu).</p>
+    ${DT.mc}${DT.pr}
   </div>`;
   /* grafik bulanan */
   const months = []; for (let i = 1; i <= +m.slice(5); i++) months.push(y + '-' + pad(i));
@@ -7851,8 +7804,7 @@ function renderPending() {
     if (p.kind === 'PRM') {
       const mode = p.mode || promoDefaultMode(p), old = promoSkuMap(), R = promoMerge(old, p.skus, mode, todayISO(), ''), st = R.st, keys = new Set(Object.values(p.skus).map(x => x.key)).size;
       return `<div class="pend-i"><span class="k" style="background:#C0392B;color:#fff">List Promo</span><div><div class="f">${esc(p.file)}</div>
-        <div class="d">${fmtN(keys)} artikel-warna · ${fmtN(p.rows)} SKU · <b>SMDS ${fmtN(p.cnt.S)}</b> · <b>DCNP ${fmtN(p.cnt.D)}</b>${p.cnt[''] ? ` · <b style="color:var(--warn)">${fmtN(p.cnt[''])} tanpa kategori</b>` : ''}${p.bad ? ` · ${fmtN(p.bad)} baris diskon kosong dilewati` : ''} · bulan <input type="month" class="inp sm" data-pmonth="${i}" value="${esc(p.month)}"> · berlaku s/d <input type="date" class="inp sm" data-pend="${i}" value="${esc(p.end || promoEndDef(p.month))}"></div>
-        ${p.parts && p.parts.length > 1 || p.tier ? `<div class="d" style="margin-top:4px">${(p.parts || []).map(x => `<b>${esc(x.nm)}</b>: ${fmtN(x.n)} SKU, ${x.t === 1 ? `beli 1 diskon ${p.tier.d1}%, beli 2 diskon ${p.tier.d2}% di <u>semua toko</u>` : x.t === 2 ? `beli 1 diskon ${p.tier.d1}%, beli 2 diskon ${p.tier.d2}% <u>hanya di Bazaar &amp; Factory Store</u>` : 'diskon sesuai kolom Disc di semua toko'}`).join('<br>')}</div>` : ''}
+        <div class="d">${fmtN(keys)} artikel-warna · ${fmtN(p.rows)} SKU · <b>SMDS ${fmtN(p.cnt.S)}</b> · <b>DCNP ${fmtN(p.cnt.D)}</b>${p.cnt[''] ? ` · <b style="color:var(--warn)">${fmtN(p.cnt[''])} tanpa kategori</b>` : ''}${p.bad ? ` · ${fmtN(p.bad)} baris diskon kosong dilewati` : ''} · bulan <input type="month" class="inp sm" data-pmonth="${i}" value="${esc(p.month)}"></div>
         <div class="d" style="margin-top:6px"><select class="inp sm" data-pmode="${i}"><option value="merge" ${mode === 'merge' ? 'selected' : ''}>➕ Tambahan / update diskon (pertengahan bulan)</option><option value="replace" ${mode === 'replace' ? 'selected' : ''}>🔄 Ganti seluruh list (list bulan baru)</option></select>
         <span>Dibanding list sekarang: <b style="color:var(--ok)">${fmtN(st.add)} baru</b> · <b style="color:#1B5FD6">${fmtN(st.up)} diskon naik</b> · ${fmtN(st.down)} diskon turun · ${fmtN(st.same)} sama${mode === 'replace' ? ` · <b style="color:var(--bad)">${fmtN(st.del)} dihapus</b>` : ' · artikel lain tetap berlaku'}</span></div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`;
     }
@@ -8052,8 +8004,7 @@ async function saveAll() {
       } else {
         const mode = p.mode || promoDefaultMode(p), id = uid(), R = promoMerge(promoSkuMap(), p.skus, mode, todayISO(), id), P0 = App.mst.promo && App.mst.promo.src === 'hub' ? App.mst.promo : null;
         const upd = (mode === 'merge' && P0 ? (P0.upd || []) : []).concat([Object.assign({ id, at: todayISO(), file: p.file, mode }, R.st)]).slice(-15);
-        const end = p.end || (mode === 'merge' && P0 && P0.end) || promoEndDef(p.month), tier = p.tier || (mode === 'merge' && P0 && P0.tier) || null;
-        const obj = promoPack(R.map, Object.assign({ month: p.month, title: (mode === 'merge' && P0 && P0.title) || p.title || 'List artikel promo', upd, end }, tier ? { tier } : {}));
+        const obj = promoPack(R.map, { month: p.month, title: (mode === 'merge' && P0 && P0.title) || p.title || 'List artikel promo', upd });
         const cnt = { S: 0, D: 0 }; for (const k in obj.items) if (obj.items[k].c) cnt[obj.items[k].c] = (cnt[obj.items[k].c] || 0) + 1;
         await mstSave('promo', obj, { label: 'List promo', file: p.file, month: p.month, mode, keys: Object.keys(obj.items).length, smds: cnt.S, dcnp: cnt.D, add: R.st.add, up: R.st.up }, say);
         logs.push({ id: uid(), scope: {}, at: now, kind: 'PRM', file: p.file, stores: '–', info: 'list promo ' + fmtMonth(p.month) + (mode === 'merge' ? ` (tambahan: ${R.st.add} baru, ${R.st.up} naik, ${R.st.down} turun)` : ` (list baru: ${Object.keys(obj.items).length} artikel-warna)`) });
@@ -8436,6 +8387,8 @@ document.addEventListener('click', async e => {
   const tfd = t.closest('[data-tfd]'); if (tfd) { App.ui.tfDir = tfd.dataset.tfd; App.ui.more = {}; render(); return; }
   const gws = t.closest('[data-gws]'); if (gws) { const k = gws.dataset.gws; const s0 = App.ui.gwSort || { k: 'yG', dir: 'asc' }; App.ui.gwSort = s0.k === k ? { k, dir: s0.dir === 'asc' ? 'desc' : 'asc' } : { k, dir: k === 'name' ? 'asc' : 'desc' }; render(); return; }
   const gwb = t.closest('[data-gwb]'); if (gwb) { App.ui.gwBasis = gwb.dataset.gwb; render(); return; }
+  const gwmc = t.closest('[data-gwmc]'); if (gwmc) { App.ui.gwMc = gwmc.dataset.gwmc; render(); return; }
+  const gwpf = t.closest('[data-gwpf]'); if (gwpf) { App.ui.gwPf = gwpf.dataset.gwpf; render(); return; }
   if (t.id === 'raXls') { exportRA(); return; }
   if (t.id === 'saXls') { exportSaBin(); return; }
   if (t.id === 'trXls') { exportTrend(); return; }
@@ -8516,7 +8469,7 @@ document.addEventListener('click', async e => {
   if (t.id === 'addStore') { const c = ($('#newCode').value || '').trim(), n = ($('#newName').value || '').trim(); if (!/^[0-9A-Za-z]{3,8}$/.test(c)) { toast('Isi kode site yang valid'); return; } if (App.stores[c]) { toast('Kode ' + c + ' sudah ada di daftar'); return; } try { await apiPost({ a: 'storeAdd', code: c, name: n }); await loadAll(); toast('Toko ' + c + ' ditambahkan'); render(); } catch (er) { toast('Gagal: ' + errMsg(er)); } return; }
   const rms = t.closest('[data-rmstore]'); if (rms) { const c = rms.dataset.rmstore; if (!confirm(`Hapus ${c} - ${sName(c)} dari daftar toko area? Data penjualannya tidak ikut terhapus.`)) return; try { await apiPost({ a: 'storeRemove', code: c }); await loadAll(); toast('Dihapus dari daftar'); render(); } catch (er) { toast('Gagal: ' + errMsg(er)); } return; }
   if (t.dataset && (t.dataset.katst || t.dataset.katnobz)) {
-    const C = Object.assign({ ex: [], noBz: false }, katStoreCfg()); C.ex = (C.ex || []).slice();
+    const C = Object.assign({ ex: [], noBz: false }, App.katCfg || {}); C.ex = (C.ex || []).slice();
     if (t.dataset.katnobz) C.noBz = t.checked;
     else { const c = t.dataset.katst; C.ex = C.ex.filter(x => x !== c); if (!t.checked) C.ex.push(c); }
     katCfgSave(C); return;
@@ -8602,7 +8555,6 @@ document.addEventListener('change', async e => {
   if (t.id === 'rpDate') { if (t.value) { App.ui.rpDate = t.value; render(); } return; }
   if (t.id === 'fileIn') { const fs = [...t.files]; t.value = ''; await addFiles(fs); return; }
   if (t.dataset && t.dataset.pyear !== undefined) { const p = App.pending[+t.dataset.pyear]; if (p && +t.value > 2000) { p.year = +t.value; renderPending(); } return; }
-  if (t.dataset && t.dataset.pend !== undefined) { const p = App.pending[+t.dataset.pend]; if (p) p.end = t.value; return; }
   if (t.dataset && t.dataset.pmonth !== undefined) { const p = App.pending[+t.dataset.pmonth]; if (p) { p.month = t.value; if (p.kind === 'PRM') renderPending(); } return; }
   if (t.dataset && t.dataset.pmode !== undefined) { const p = App.pending[+t.dataset.pmode]; if (p) { p.mode = t.value; renderPending(); } return; }
   if (t.id === 'tgtB') { saveBasis(t.value); return; }

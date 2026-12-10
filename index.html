@@ -476,6 +476,7 @@ body.shot .shot-x:hover{color:var(--bad);border-color:var(--bad)}
 body.shot .shot-skip{opacity:.35;max-height:56px;overflow:hidden!important;outline:2px dashed var(--line-strong)}
 body.shot.capturing .shot-skip{display:none!important}
 body.shot main.wrap{padding-top:18px;padding-bottom:30px}
+body.shot.capturing main.wrap{flex:none!important;min-height:0!important;height:auto!important}
 @media (min-width:900px){body.shot main.wrap{width:1240px;max-width:1240px;margin:0 auto}}
 body.shot .card{box-shadow:none}
 #shotHead{display:flex;justify-content:space-between;align-items:center;gap:16px;background:linear-gradient(120deg,#0B1B4A,#0F3192);color:#fff;border-radius:14px;padding:16px 20px;margin-bottom:16px;border-bottom:4px solid var(--orange)}
@@ -5708,6 +5709,21 @@ function shotFit() {
   App.charts.forEach(c => { try { c.resize(); } catch (e) { } });
 }
 function shotOff() { if (App.ui.shotVp) { const vp = $('#vpMeta'); if (vp) vp.setAttribute('content', VP_NORMAL); App.ui.shotVp = false; } const m = $('main.wrap'); if (m) { m.style.width = ''; m.style.maxWidth = ''; } document.body.classList.remove('shot'); const h = $('#shotHead'); if (h) h.remove(); const b = $('#shotBar'); if (b) b.remove(); render(); }
+/* potong area kosong (warna latar) di bagian bawah & kanan gambar, sisakan sedikit jarak */
+function shotTrim(cv, scale) {
+  try {
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height; if (!W || !H) return cv;
+    const bg = ctx.getImageData(W - 2, H - 2, 1, 1).data, same = d => { for (let i = 0; i < d.length; i += 4 * 3) if (Math.abs(d[i] - bg[0]) > 6 || Math.abs(d[i + 1] - bg[1]) > 6 || Math.abs(d[i + 2] - bg[2]) > 6) return false; return true; };
+    let bottom = H; const step = 4;
+    while (bottom > 50) { const y = Math.max(0, bottom - step); if (!same(ctx.getImageData(0, y, W, bottom - y).data)) break; bottom = y; }
+    let right = W;
+    while (right > 50) { const x = Math.max(0, right - step); if (!same(ctx.getImageData(x, 0, right - x, bottom).data)) break; right = x; }
+    const padPx = Math.round(20 * (scale || 1)), nh = Math.min(H, bottom + padPx), nw = Math.min(W, right + padPx);
+    if (nh >= H - 4 && nw >= W - 4) return cv;
+    const o = document.createElement('canvas'); o.width = nw; o.height = nh; const c2 = o.getContext('2d');
+    c2.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`; c2.fillRect(0, 0, nw, nh); c2.drawImage(cv, 0, 0); return o;
+  } catch (e) { return cv; }
+}
 async function shotCapture(copy) {
   try { toast('Membuat gambar…', 4000); await loadH2C();
     /* di HP: saat mengambil gambar, zoom dikembalikan ke 100% (layout tetap lebar PC) supaya teks tidak renggang */
@@ -5723,10 +5739,11 @@ async function shotCapture(copy) {
     /* lebar & tinggi gambar TIDAK dipatok dari layout HP: dihitung ulang di salinan (layout desktop) lewat onclone,
        jadi tabel selalu muat penuh dan hasilnya sama dengan di PC */
     const cv = await window.html2canvas(el, { scale, useCORS: true, backgroundColor: getComputedStyle(document.body).backgroundColor || '#F4F6FB', logging: false, windowWidth: 2400, scrollX: 0, scrollY: 0,
-      onclone: doc => { const m = doc.querySelector('main.wrap'); if (!m) return; m.style.margin = '0'; const w = shotLayout(m); doc.body.style.minWidth = w + 'px'; doc.documentElement.style.minWidth = w + 'px'; } });
+      onclone: doc => { const m = doc.querySelector('main.wrap'); if (!m) return; m.style.margin = '0'; m.style.flex = 'none'; m.style.minHeight = '0'; m.style.height = 'auto'; const w = shotLayout(m); doc.body.style.minWidth = w + 'px'; doc.documentElement.style.minWidth = w + 'px'; } });
     document.body.classList.remove('capturing');
     if (vpZoomed) { vp.setAttribute('content', vpZoomed); }
-    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const out = shotTrim(cv, scale);
+    const blob = await new Promise(r => out.toBlob(r, 'image/png'));
     if (!blob) throw new Error('gambar terlalu besar untuk memori perangkat, sembunyikan beberapa bagian lalu coba lagi');
     const name = ($('#pageTitle').textContent || 'Integrated Hub').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') + '_' + todayISO() + '.png';
     if (copy && navigator.clipboard && window.ClipboardItem) { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Gambar tersalin — tempel (Ctrl+V) di WhatsApp Web'); return; }

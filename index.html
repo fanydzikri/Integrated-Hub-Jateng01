@@ -1127,6 +1127,18 @@ body.shot .pr-tabs{display:none!important}
 #perfPr .tbl td:first-child{min-width:190px}#perfPr .tbl th,#perfPr .tbl td{padding-left:8px;padding-right:8px}#perfPr .tbl td:first-child b{font-weight:700}
 .perf-2.perf-2x{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}@media (max-width:1500px){.perf-2.perf-2x{grid-template-columns:1fr}}
 .perf-why{display:grid;gap:6px;margin-top:10px}.perf-why>div{border-radius:10px;padding:8px 10px}.perf-why .up{background:#E7F5F1}.perf-why .dn{background:#FBEAEA}
+
+.ph-b{display:inline-block;padding:2px 9px;border-radius:999px;color:#fff;font-weight:700;font-size:11.5px;white-space:nowrap}
+.pt-tiles.ph-tiles{display:grid!important;grid-template-columns:repeat(8,minmax(0,1fr))!important;gap:8px!important}
+@media (max-width:1500px){.pt-tiles.ph-tiles{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+@media (max-width:760px){.pt-tiles.ph-tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+.ph-pgrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px}
+@media (max-width:900px){.ph-pgrid{grid-template-columns:1fr}}
+.ph-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ph-in{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.ph-in b{font-size:16px;color:var(--ink)}.ph-in .inp{height:38px}
+.ph-chk{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:10px;font-size:13px}.ph-chk label{display:flex;gap:5px;align-items:center}
+.ph-ul{margin:6px 0 0;padding-left:18px;line-height:1.55}
+.ph-ho{margin-top:12px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px;font-size:13px}
 </style>
 </head>
 <body>
@@ -1269,14 +1281,38 @@ function detectSheet(rows, fileName) {
   }
   return null;
 }
+/* Target barang sehat (sheet "Target BS" file HO): kolom Site + target % per bulan (Breakdown TGT by Month, Jan–Des) */
+function parseBsTarget(rows, fileName, sheet) {
+  const S = v => String(v == null ? '' : v).trim();
+  let mr = -1, start = -1;
+  for (let i = 0; i < Math.min(rows.length, 20); i++) { const r = rows[i] || [], js = []; r.forEach((v, j) => { if (/^jan(uari|uary)?$/i.test(S(v))) js.push(j); }); if (js.length) { mr = i; start = js[js.length - 1]; } if (js.length >= 2) break; }
+  if (mr < 0) throw new Error('Baris bulan (Jan–Des) di sheet Target BS tidak ditemukan.');
+  const cnt = {}; for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || []; for (let j = 0; j < Math.min(start, 12); j++) if (/^\d{4}$/.test(S(r[j]).replace(/\.0$/, ''))) cnt[j] = (cnt[j] || 0) + 1; }
+  const cc = +Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || b - a)[0]; if (!(cc >= 0)) throw new Error('Kolom kode toko (Site) tidak ditemukan.');
+  const y = ((/20\d{2}/.exec(fileName + ' ' + sheet) || [])[0]) || todayISO().slice(0, 4), want = new Set(storeCodes()), data = {}, lbl = {}, val = v => { let x = Number(v); if (!isFinite(x) || x <= 0) return null; if (x > 1.5) x /= 100; return +x.toFixed(4); };
+  const mOf = k => y + '-' + pad(k + 1);
+  for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || [], c = S(r[cc]).replace(/\.0$/, ''); if (!want.has(c)) continue;
+    const o = {}; for (let k = 0; k < 12; k++) { const v = val(r[start + k]); if (v != null) o[mOf(k)] = v; } if (Object.keys(o).length) data[c] = o;
+    for (let j = 0; j < start; j++) { const t = S(r[j]); if (t && !/^\d+$/.test(t) && t.length <= 20) lbl[t] = (lbl[t] || 0) + 1; } }
+  const n = Object.keys(data).length; if (!n) throw new Error('Tidak ada toko Hub yang ditemukan di sheet Target BS.');
+  /* baris branch (mis. "JATENG 01"): label yang dimiliki semua toko Hub, bukan regional */
+  const brL = Object.keys(lbl).filter(t => lbl[t] >= n * .8 && !/^reg/i.test(t) && /\d{2}$/.test(t)).sort((a, b) => lbl[b] - lbl[a])[0], branch = {};
+  if (brL) for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || []; if (S(r[cc])) continue; if (!r.slice(0, start).some(v => S(v) === brL)) continue;
+    for (let k = 0; k < 12; k++) { const v = val(r[start + k]); if (v != null) branch[mOf(k)] = v; } break; }
+  const miss = [...want].filter(c => !data[c]);
+  return { kind: 'BST', file: fileName, year: y, data, branch, brL: brL || '', n, miss };
+}
 /* membaca semua sheet: satu file boleh berisi target sales, target OmniChannel, dan bobot harian sekaligus */
 function parseWorkbookAll(buf, fileName) {
   /* dense + tanpa teks/HTML sel: memori ±50% lebih kecil (penting untuk Master Artikel ±23 MB) */
   const wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, cellText: false, cellHTML: false, cellNF: false });
   const out = [], errs = [], miss = [];
+  const hasBs = wb.SheetNames.some(sn => /target\s*bs/i.test(sn));
   for (const sn of wb.SheetNames) {
+    if (hasBs && /target\s*ssr/i.test(sn)) continue;
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null, blankrows: false });
     const label = wb.SheetNames.length > 1 ? fileName + ' › ' + sn : fileName;
+    if (/target\s*bs/i.test(sn)) { try { out.push(Object.assign(parseBsTarget(rows, fileName, sn), { sheet: sn })); } catch (e) { errs.push({ file: label, err: e.message || String(e) }); } continue; }
     try { const r = detectSheet(rows, label); if (r && !(r.kind === 'DLY' && /kumulatif|cumulative|akumulasi/i.test(sn))) { r.sheet = sn; out.push(r); } else if (!r) miss.push(rows); }
     catch (e) { errs.push({ file: label, err: e.message || String(e) }); }
   }
@@ -1867,7 +1903,7 @@ async function loadAll(opt) {
   App.overrides = M.overrides || {};
   App.weights = M.weights || {};
   App.index = M.index || {}; App.index.sales = App.index.sales || {}; App.index.stock = App.index.stock || {};
-  App.stores = M.stores || {};
+  App.stores = M.stores || {}; App.phMeta = M.phIdx || null;
   App.tgtDetail = M.targets || {}; App.tgtBasis = M.tgtBasis || 'total'; App.targets = targetsFromDetail();
   App.pendingUsers = M.pendingUsers || 0;
   App.omni = M.omni || {}; App.eac = M.eac || {}; App.hoInfo = M.hoInfo || null; App.juknis = M.juknis || {}; App.bc = M.bc || []; App.aiReady = !!M.aiReady;
@@ -2113,7 +2149,7 @@ async function loadMaster(force) {
   App.mst = M; App.cache = {};
   /* info master berubah saat sedang memuat (mis. data lama dari cache HP lalu data server terbaru masuk): muat ulang sekali lagi */
   if (App.mstStale) { App.mstStale = false; setTimeout(() => loadMaster(true), 0); }
-  if (['produk', 'stok', 'toko', 'admin', 'promostock', 'lost', 'pareto'].includes(App.page) && !$('#ov')) render();
+  if (['produk', 'stok', 'toko', 'admin', 'promostock', 'lost', 'pareto', 'health'].includes(App.page) && !$('#ov')) render();
 }
 const mItem = key => App.mst.master && App.mst.master.items ? App.mst.master.items[key] : null;
 const colorOfSku = sku => { const k = App.mst.sku && App.mst.sku.get(sku); if (k) return k.split('.').slice(1).join('.'); const p = String((App.sku[sku] || [])[0] || '').split(','); return (p[1] || '').trim().toUpperCase(); };
@@ -2671,7 +2707,7 @@ const ICON = {
 };
 const NAV = [
   { k: 'sales', label: 'Sales Performance', icon: 'area', items: [['omset', 'Share Omset Harian', 'Update sales per 2 jam dari toko piket'], ['report', 'Monitoring Sales', 'Achievement, UPT & basket size'], ['trend', 'Sales Trend', 'Jam, hari, UPT & basket harian'], ['promo', 'Kontribusi Promo', 'Porsi tiap promo terhadap sales'], ['omni', 'Monitoring OmniChannel', 'EA, Eigerindo Voucher, Tax Invoice, EASAP'], ['eac', 'Sales Member EAC', 'KPI penjualan ke member'], ['ra', 'RA Performance', 'Transaksi, UPT & basket per sales person'], ['pareto', 'Product Pareto', 'Kontribusi kategori & produk (80/20)'], ['growth', 'Growth vs Tahun Lalu', 'Harian, MTD & YTD dibanding tahun lalu']] },
-  { k: 'inv', label: 'Inventory', icon: 'produk', items: [['produk', 'Stock Inventory', 'Stok qty & value per MC Lv2–Lv4, artikel, SKU, SMDS/DCNP'], ['transfer', 'Saran Transfer Stok', 'Pindahkan stok dari toko yang menumpuk ke toko yang butuh'], ['ro', 'Saran Repeat Order', 'Order ke gudang HO untuk stok yang menipis'], ['promostock', 'Stok DCNP/SMDS', 'Stok barang diskon per MC Lv2–Lv4'], ['detention', 'Detention Stock', '% generic & varian terdisplay per toko'], ['bc', 'Blind Counting', 'Progres stock opname harian per toko'], ['satr', 'SA-TR', 'Bin transit SA-TR-01-00 harian · plus & minus'], ['sabo', 'SA-BO', 'Bin booking SA-BO-01-00 harian']] },
+  { k: 'inv', label: 'Inventory', icon: 'produk', items: [['produk', 'Stock Inventory', 'Stok qty & value per MC Lv2–Lv4, artikel, SKU, SMDS/DCNP'], ['transfer', 'Saran Transfer Stok', 'Pindahkan stok dari toko yang menumpuk ke toko yang butuh'], ['ro', 'Saran Repeat Order', 'Order ke gudang HO untuk stok yang menipis'], ['promostock', 'Stok DCNP/SMDS', 'Stok barang diskon per MC Lv2–Lv4'], ['health', 'Kesehatan Barang', '% barang sehat per toko dari PLC & sell-through'], ['detention', 'Detention Stock', '% generic & varian terdisplay per toko'], ['bc', 'Blind Counting', 'Progres stock opname harian per toko'], ['satr', 'SA-TR', 'Bin transit SA-TR-01-00 harian · plus & minus'], ['sabo', 'SA-BO', 'Bin booking SA-BO-01-00 harian']] },
   { k: 'lost', label: 'Lost Sales', icon: 'lost' },
   { k: 'pica', label: 'Analisa PICA', icon: 'pica' },
   { k: 'juknis', label: 'Promo', icon: 'tag' },
@@ -2756,7 +2792,7 @@ function renderPeriod() {
   const box = $('#periodBox');
   if (App.page === 'home' || isOps(App.page)) { box.innerHTML = ''; return; }
   const tsel = hasTypes() && App.page !== 'toko' && !scopeOn() ? msel('typeF', 'Jenis toko', ['rg', 'bz', 'ot'].filter(t => storeCodes().some(c => sType(c) === t)).map(t => [t, TYPE_LABEL[t]]), String(App.ui.typeF || '').split(',').filter(Boolean)) : '';
-  if (['report', 'promo', 'omni', 'eac', 'lost', 'detention', 'growth', 'stok', 'transfer', 'ro', 'pica', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'ai'].includes(App.page)) { box.innerHTML = tsel; return; }
+  if (['report', 'promo', 'omni', 'eac', 'lost', 'detention', 'health', 'growth', 'stok', 'transfer', 'ro', 'pica', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'ai'].includes(App.page)) { box.innerHTML = tsel; return; }
   if (!App.lastDate || ['admin', 'settings', 'links', 'bm_target', 'bm_dinas', 'produk', 'wbr'].includes(App.page)) { box.innerHTML = ''; return; }
   const L = App.lastDate, cm = L.slice(0, 7);
   const months = Object.keys(App.index.sales).sort().reverse().filter(m => m !== cm);
@@ -2815,14 +2851,14 @@ function render() {
   }
   if (App.page === 'stok') App.page = 'transfer';
   if (BM_ONLY.includes(App.page) && !App.superAdmin) App.page = 'report';
-  if (!isOps(App.page) && App.page !== 'home' && !App.lastDate && !['admin', 'report', 'settings', 'lost', 'detention', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'bm_target', 'bm_dinas', 'links', 'ai', 'wbr', 'perf'].includes(App.page)) { App.page = srLast() ? 'report' : 'detention'; }
-  const NEED_STOCK = ['produk', 'transfer', 'ro', 'promostock', 'detention', 'pica', 'toko', 'stok', 'area', 'lost', 'settings'];
+  if (!isOps(App.page) && App.page !== 'home' && !App.lastDate && !['admin', 'report', 'settings', 'lost', 'detention', 'health', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'bm_target', 'bm_dinas', 'links', 'ai', 'wbr', 'perf'].includes(App.page)) { App.page = srLast() ? 'report' : 'detention'; }
+  const NEED_STOCK = ['produk', 'transfer', 'ro', 'promostock', 'health', 'detention', 'pica', 'toko', 'stok', 'area', 'lost', 'settings'];
   if (NEED_STOCK.includes(App.page) && !App.stockLoaded && Object.keys(App.index.stock || {}).length) {
     view.innerHTML = '<div class="loading"><span class="spin"></span>Memuat data stok…</div>';
     const pg = App.page; loadStock().catch(e => { App.stockLoaded = true; toast('Data stok gagal dimuat: ' + (e.message || e.code)); }).then(() => { App.stockLoaded = true; if (App.page === pg) render(); });
     return;
   }
-  const fn = { perf: pagePerf, wbr: pageWbr, ai: pageAI, links: pageLinks, bm_target: pageBmTarget, bm_dinas: pageBmDinas, satr: v => pageSaBin(v, 'TR'), sabo: v => pageSaBin(v, 'BO'), area: pageArea, report: pageReport, trend: pageTrend, promo: pagePromo, omni: pageOmni, eac: pageEac, ra: pageRA, pareto: pagePareto, lost: pageLost, promostock: pagePromoStock, detention: pageDetention, growth: pageGrowth, transfer: pageTransfer, ro: pageRO, pica: pagePica, juknis: pageJuknis, home: pageHome, bc: pageBC, omset: pageOmset, ops_approval: pageApproval, ops_task: pageTask, ops_info: pageInfo, ops_ess: v => (typeof pageEss === 'function' ? pageEss(v) : (v.innerHTML = '<div class="loading"><span class="spin"></span>Memuat modul ESS…</div>', setTimeout(() => { if (App.page === 'ops_ess') render(); }, 500))), toko: pageStore, produk: pageProduct, stok: pageStock, admin: pageAdmin, settings: pageSettings }[App.page] || pageReport;
+  const fn = { perf: pagePerf, wbr: pageWbr, ai: pageAI, links: pageLinks, bm_target: pageBmTarget, bm_dinas: pageBmDinas, satr: v => pageSaBin(v, 'TR'), sabo: v => pageSaBin(v, 'BO'), area: pageArea, report: pageReport, trend: pageTrend, promo: pagePromo, omni: pageOmni, eac: pageEac, ra: pageRA, pareto: pagePareto, lost: pageLost, promostock: pagePromoStock, health: pageHealth, detention: pageDetention, growth: pageGrowth, transfer: pageTransfer, ro: pageRO, pica: pagePica, juknis: pageJuknis, home: pageHome, bc: pageBC, omset: pageOmset, ops_approval: pageApproval, ops_task: pageTask, ops_info: pageInfo, ops_ess: v => (typeof pageEss === 'function' ? pageEss(v) : (v.innerHTML = '<div class="loading"><span class="spin"></span>Memuat modul ESS…</div>', setTimeout(() => { if (App.page === 'ops_ess') render(); }, 500))), toko: pageStore, produk: pageProduct, stok: pageStock, admin: pageAdmin, settings: pageSettings }[App.page] || pageReport;
   try { fn(view); renderAsOf(); lockScopedSelects(view); if (App.page === 'admin') renderUsers(); if ((App.loadWarn || []).length) view.insertAdjacentHTML('afterbegin', `<div class="note" style="margin-bottom:14px">Sebagian data belum termuat (${esc(App.loadWarn.join(', '))}). Tekan <b>Muat ulang</b> di kanan atas untuk mencoba lagi.</div>`); } catch (e) { console.error(e); view.innerHTML = `<div class="empty-state"><h2>Halaman gagal ditampilkan</h2><p class="muted">${esc(e.message)}</p></div>`; }
 }
 
@@ -5176,7 +5212,9 @@ function uploadChecklist() {
   const gaps7 = (() => { let n = 0; for (let d = addDays(yest, -6); d <= yest; d = addDays(d, 1)) { const M = App.index.sales[d.slice(0, 7)] || {}; n += act.filter(c => !((M[c] || {}).d || []).includes(+d.slice(8))).length; } return n; })();
   const weekly = [
     { n: 'Cek kelengkapan DSR 7 hari terakhir', d: `${fmtDateS(addDays(yest, -6))} – ${fmtDateS(yest)} · grid "Kelengkapan data" di bawah`, s: gaps7 ? 'warn' : 'ok', extra: gaps7 ? gaps7 + ' toko-hari belum ada data' : 'lengkap' },
-    { n: 'Perbarui cache', d: 'bila ada koreksi manual di spreadsheet / bulan tidak terbaca di grafik', s: 'info' }
+    { n: 'Perbarui cache', d: 'bila ada koreksi manual di spreadsheet / bulan tidak terbaca di grafik', s: 'info' },
+    (() => { const d = App.phMeta && App.phMeta.hoDate;
+      return { n: 'Product Performance HO', pic: 'IC', d: 'rilis HO tiap Senin/Selasa · opsional, pembanding Kesehatan Barang', s: d ? (ago(d) > 10 ? 'warn' : 'ok') : 'info', extra: d ? 'data ' + fmtDateS(d) : 'belum pernah (opsional)' }; })()
   ];
   /* bulanan */
   const m = today.slice(0, 7), nm = addMonths(m, 1), late = +today.slice(8) >= 20, tm = late ? nm : m;
@@ -5189,6 +5227,8 @@ function uploadChecklist() {
     { n: 'Target Sales Member EAC', d: 'sheet Target EAC (bisa sekaligus Jan–Des)', s: st(has(App.eac[tm]), has(App.eac[m])), extra: lbl + (has(App.eac[tm]) ? ' sudah ada' : ' belum ada') },
     (() => { const R = (App.raTgt || {})[m] || {}, ids = Object.keys(R), nSt = new Set(ids.map(i => R[i].c)).size;
       return { n: 'Target tagging per head (RA)', d: 'file Breakdown Target HO atau template internal Jateng 01 · cukup bulan berjalan', s: st(ids.length > 0, false), extra: fmtMonth(m) + (ids.length ? ` sudah ada · ${ids.length} RA · ${nSt} toko` : ' belum ada') }; })(),
+    (() => { const ms = (App.phMeta && App.phMeta.tgtMonths) || [], ok = ms.includes(m);
+      return { n: 'Target barang sehat (BS)', d: 'sheet Target BS file HO (bisa sekaligus Jan–Des) · untuk Kesehatan Barang', s: st(ok, false), extra: fmtMonth(m) + (ok ? ' sudah ada' : ' belum ada') }; })(),
     ...(() => { const MI = App.mstInfo || {}, up = x => x && x.at ? ' · upload ' + fmtDateS(x.at.slice(0, 10)) : '';
       return [
         { n: 'Master Artikel', pic: 'IC', d: 'file Master Artikel HO (rutin ±tanggal 5)', s: MI.master ? (MI.master.month >= m ? 'ok' : 'warn') : 'bad', extra: MI.master ? 'versi ' + fmtMonth(MI.master.month) + up(MI.master) : 'belum diupload' },
@@ -5385,7 +5425,7 @@ const PRIO = { Tinggi: '🔥', Sedang: '⚡', Rendah: '🌿' };
 const APST = { Menunggu: ['⏳', 'or'], 'Proses Review': ['🔍', 'or'], Revisi: ['🔄', 'red'], Disetujui: ['✅', 'ok'], Ditolak: ['❌', 'red'] };
 /* ---------- beranda: pilih hub ---------- */
 /* ===== katalog menu: satu pintu untuk Store Management & Operational Hub ===== */
-const MENU_IC = { perf: '📊', wbr: '🗂️', ai: '✨', links: '🔗', bm_target: '🎯', bm_dinas: '🧾', omset: '💬', report: '🎯', trend: '📈', promo: '🏷️', omni: '🛒', eac: '👥', ra: '🧑‍💼', pareto: '📊', growth: '📅', produk: '👕', transfer: '🔁', ro: '📦', promostock: '💸', detention: '🗄️', bc: '🔢', satr: '🚚', sabo: '📌', lost: '⚠️', pica: '💡', juknis: '🎁', admin: '⬆️', settings: '⚙️', ops_approval: '✅', ops_task: '📋', ops_info: '📢', ops_ess: '📝' };
+const MENU_IC = { perf: '📊', wbr: '🗂️', ai: '✨', links: '🔗', bm_target: '🎯', bm_dinas: '🧾', omset: '💬', report: '🎯', trend: '📈', promo: '🏷️', omni: '🛒', eac: '👥', ra: '🧑‍💼', pareto: '📊', growth: '📅', produk: '👕', transfer: '🔁', ro: '📦', promostock: '💸', health: '🩺', detention: '🗄️', bc: '🔢', satr: '🚚', sabo: '📌', lost: '⚠️', pica: '💡', juknis: '🎁', admin: '⬆️', settings: '⚙️', ops_approval: '✅', ops_task: '📋', ops_info: '📢', ops_ess: '📝' };
 const MENU_EXTRA = { perf: ['Ringkasan Performance', 'Penjualan, target harian, saran tindakan, produk & stok'], wbr: ['Ringkasan WBR', 'Bahan Weekly Business Review: task, approval, performance, inventory, PICA → PPT'], ai: ['Tanya AI', 'Tanya data penjualan, promo, stok & target ke AI'], links: ['Kumpulan Link', 'Link kerja daily, weekly, monthly & lainnya'], bm_target: ['Setting Target Store', 'Bagi target HO ke toko, adjust per toko, terapkan'], bm_dinas: ['Rekap Dinas', 'Transport bulanan & dinas luar kota dari foto nota'], lost: ['Lost Sales', 'Barang dicari customer tapi tidak tersedia'], pica: ['Analisa PICA', 'Cari masalah & tindakan perbaikan toko'], juknis: ['Info Promo', 'Buka website Promo Eigerindo'], admin: ['Kelola data', 'Upload data, akun & daftar toko'], settings: ['Pengaturan', 'Pengaturan dashboard'],
   ops_approval: ['Approval', 'Ajukan & pantau persetujuan BM'], ops_task: ['Task', 'Checklist tugas tiap toko'], ops_info: ['Informasi', 'Info & materi terbaru dari HO'], ops_ess: ['ESS Self Assessment', 'Self assessment RA saat briefing siang'] };
 const MENU_KW = { perf: 'ringkasan performance summary penjualan stok target harian kinerja saran', wbr: 'wbr weekly business review ppt presentasi meeting mingguan ringkasan performance', ai: 'ai tanya chat analisa growth efektivitas promo pertanyaan data', links: 'link url form daily weekly monthly sop lembur ipm vm sga memo materi', satr: 'sa tr satr transit bin plus minus', sabo: 'sa bo sabo booking bin', produk: 'artikel sku lokasi bin cek stok toko lain', omset: 'piket share omset per 2 jam sales report care', report: 'achievement target daily report pencapaian', ra: 'sales person karyawan upt basket tagging target per head', transfer: 'pindah stok antar toko', ro: 'order gudang ho repeat', detention: 'display gudang pajang', bc: 'stock opname so', ops_ess: 'briefing journey', ops_task: 'tugas checklist', ops_approval: 'pengajuan memo lembur', juknis: 'promo diskon', lost: 'kosong tidak ada stok' };
@@ -5393,7 +5433,7 @@ const MENU_KW = { perf: 'ringkasan performance summary penjualan stok target har
    4 kelompok besar, tiap kelompok dibagi beberapa bagian kecil. Semua 24 sub menu tetap ada. */
 const MENU_GROUPS = [
   { k: 'g_sales', t: 'Penjualan', icon: 'area', ic: '📊', d: 'Omset, target, tim, promo & channel', secs: [['Pantau & laporan', ['omset', 'report', 'wbr']], ['Analisa penjualan', ['trend', 'growth', 'pica']], ['Tim & member', ['ra', 'eac']], ['Promo & channel', ['juknis', 'promo', 'omni']]] },
-  { k: 'g_stock', t: 'Stok & Produk', icon: 'produk', ic: '📦', d: 'Produk, kelola stok, display & opname', secs: [['Produk', ['produk', 'pareto', 'lost']], ['Kelola stok', ['transfer', 'ro', 'promostock']], ['Display & opname', ['detention', 'bc']], ['Bin SA', ['satr', 'sabo']]] },
+  { k: 'g_stock', t: 'Stok & Produk', icon: 'produk', ic: '📦', d: 'Produk, kelola stok, display & opname', secs: [['Produk', ['produk', 'pareto', 'health', 'lost']], ['Kelola stok', ['transfer', 'ro', 'promostock']], ['Display & opname', ['detention', 'bc']], ['Bin SA', ['satr', 'sabo']]] },
   { k: 'g_ops', t: 'Operasional', icon: 'task', ic: '📋', d: 'Task, approval, informasi & ESS', secs: [['Tugas harian', ['ops_task', 'ops_approval']], ['Info & briefing', ['ops_info', 'ops_ess']], ['Link kerja', ['links']]] },
   { k: 'g_admin', t: 'Admin', icon: 'admin', ic: '⚙️', d: 'Kelola data & pengaturan', admin: 1, secs: [['Data & pengaturan', ['admin', 'settings']], ['Kerja BM', ['bm_target', 'bm_dinas']]] }
 ];
@@ -7525,6 +7565,283 @@ function perfAdvice(X) {
   if (X.gLY != null && X.gLY < 0) add(2, '📉', 'Growth', `Di bawah tahun lalu (${pct(X.gLY)})`, 'Cek apa yang berbeda dari tahun lalu: promo, event, stok artikel andalan, jumlah RA.');
   return A.sort((a, b) => a.p - b.p).slice(0, 8);
 }
+/* ================= Kesehatan Barang (PLC & sell-through, dari stok Export by Bin + Item DSR) =================
+   PLC   = bulan sejak artikel-warna masuk toko (tanggal paling awal dari: penjualan pertama di Item DSR, pertama terlihat di stok, atau tanda "barang lama" dari file HO)
+   ST    = terjual sejak masuk ÷ (terjual sejak masuk + stok sekarang)
+   Basis = jumlah SKU (artikel-warna) yang ada stoknya di toko */
+const PH_CAT = [['SL', 'Sangat Laku', '#15803D'], ['L', 'Laku', '#22C55E'], ['CL', 'Cukup Laku', '#EAB308'], ['SW', 'Slow', '#F97316'], ['DS', 'Dead Stock', '#DC2626']];
+const PH_NM = Object.fromEntries(PH_CAT.map(x => [x[0], x[1]])), PH_COL = Object.fromEntries(PH_CAT.map(x => [x[0], x[2]]));
+const PH_HO = { 'LAKU SEKALI': 'SL', 'LAKU': 'L', 'CUKUP LAKU': 'CL', 'SLOW MOVING': 'SW', 'DEAD STOCK': 'DS', 'DISCOUNTINUE': 'X', 'DISCONTINUE': 'X', 'STATEMENT': 'T' };
+const PH_DEF = { plc: 4, sl: 70, l: 50, cl: 30, dead: 4, tgt: 87.5, eiger: true, ok: ['SL', 'L', 'CL'] };
+const PHP = () => Object.assign({}, PH_DEF, SET().ph || {});
+const phDn = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5;
+const phCw = sku => (App.mst.sku && App.mst.sku.get(sku)) || (artOf(sku) + '.' + (colorOfSku(sku) || 'NOS'));
+const phProd = (sku, e) => /^\d{12}$/.test(sku) && !isPB(sku) && !(PHP().eiger && e && e.length >= 7 && e[6] && !/EIGER/i.test(e[6]));
+const phBadge = k => `<span class="ph-b" style="background:${PH_COL[k] || '#64748B'}">${esc(PH_NM[k] || k)}</span>`;
+function phClass(plcM, st, dead, P) {
+  if (plcM <= P.plc) return st >= P.l / 100 ? 'SL' : st > P.cl / 100 ? 'L' : 'CL';
+  if (dead) return 'DS';
+  return st >= P.sl / 100 ? 'SL' : st >= P.l / 100 ? 'L' : st > P.cl / 100 ? 'CL' : 'SW';
+}
+/* rekap penjualan 1 bulan per toko × artikel-warna: "cw,qty,hariPertamaTerjual,hariTerakhirTerjual;…" */
+async function phMonthAgg(m) {
+  const C = await apiCached('dsr:' + m, verOf(App.index.sales[m]), 'dsr', { m }); mergeSku(C.sku || {});
+  const out = {};
+  for (const c in C.stores || {}) {
+    const A = new Map();
+    for (const r of C.stores[c]) {
+      const l = { st: C.st[r[3]] || '', ty: C.ty[r[4]] || '', sku: r[5], q: r[6] || 0 };
+      if (!/^\d{12}$/.test(l.sku) || isPB(l.sku) || !lineOk(l)) continue;
+      const k = phCw(l.sku), x = A.get(k) || A.set(k, [0, 99, 0]).get(k); x[0] += l.q;
+      if (l.q > 0) { if (r[0] < x[1]) x[1] = r[0]; if (r[0] > x[2]) x[2] = r[0]; }
+    }
+    out[c] = [...A.entries()].map(([k, x]) => k + ',' + Math.round(x[0]) + ',' + (x[1] === 99 ? 0 : x[1]) + ',' + x[2]).join(';');
+  }
+  return out;
+}
+function phLedger(M) {
+  const L = {};
+  for (const m of Object.keys(M).sort()) { const d = M[m] || {};
+    for (const c in d) { if (!d[c]) continue; const T = L[c] || (L[c] = new Map());
+      for (const part of d[c].split(';')) { const a = part.split(','), q = +a[a.length - 3], f = +a[a.length - 2], l = +a[a.length - 1], k = a.slice(0, a.length - 3).join(',');
+        const x = T.get(k) || T.set(k, { q: 0, f: '', l: '' }).get(k); x.q += q;
+        if (f) { const fd = m + '-' + pad(f); if (!x.f || fd < x.f) x.f = fd; }
+        if (l) { const ld = m + '-' + pad(l); if (ld > x.l) x.l = ld; } } } }
+  return L;
+}
+const phKey = () => verOf([App.index.sales, App.index.stock, (App.mst || {}).status, App.phMeta]);
+async function phLoad(force) {
+  if (App.ph && !force && App.ph.key === phKey() && !App.ph.err) return App.ph;
+  const idx = await api('phinfo'); idx.v = idx.v || {};
+  const months = Object.keys(App.index.sales).sort(), stale = months.filter(m => idx.v[m] !== verOf(App.index.sales[m]));
+  const M = {}; await Promise.all(months.filter(m => idx.v[m]).map(async m => { const r = await apiCached('phm:' + m, idx.v[m], 'phm', { m }); M[m] = r.d || {}; }));
+  const [sn, ho, hi, tg] = await Promise.all([apiCached('phseen', idx.seenAt || '0', 'phseen'), idx.hoAt ? apiCached('phho', idx.hoAt, 'phho') : null, idx.histAt ? apiCached('phhist', idx.histAt, 'phhist') : null, idx.tgtAt ? apiCached('phtgt', idx.tgtAt, 'phtgt') : null]);
+  App.ph = { key: phKey(), idx, M, months, stale, built: months.filter(m => idx.v[m]), seen: (sn && sn.seen) || {}, ho: ho && ho.ho, hist: (hi && hi.hist) || {}, tgt: (tg && tg.tgt) || null };
+  App.ph.L = phLedger(M); App.phCalc = null; return App.ph;
+}
+function phCalc(PH, codes) {
+  const P = PHP(), ok = new Set(P.ok), dd = Math.round(P.dead * 30.4375), start = PH.idx.seenStart || '';
+  const key = verOf([PH.key, codes, P, PH.idx]); if (App.phCalc && App.phCalc.key === key) return App.phCalc;
+  const rows = [], per = {};
+  for (const c of codes) { const S = App.stock[c]; if (!S || !S.items) continue; const D = S.date || todayISO();
+    const agg = new Map();
+    for (const sku in S.items) { const e = S.items[sku]; if (!(e[0] > 0) || !phProd(sku, e)) continue;
+      const k = phCw(sku), x = agg.get(k) || agg.set(k, { q: 0, v: 0, sku }).get(k); x.q += e[0]; x.v += e[0] * (priceOfSku(sku) || 0); }
+    const L = PH.L[c] || new Map(), SN = PH.seen[c] || {}, X = { c, D, n: 0, ok: 0, cnt: { SL: 0, L: 0, CL: 0, SW: 0, DS: 0 }, q: 0, v: 0, badV: 0, unk: 0 };
+    for (const [k, x] of agg) {
+      const led = L.get(k) || { q: 0, f: '', l: '' }, sn = SN[k] || '', entry = [led.f, sn].filter(Boolean).sort()[0] || D;
+      const plc = Math.max(0, (phDn(D) - phDn(entry)) / 30.4375), sold = Math.max(0, led.q), st = sold + x.q > 0 ? sold / (sold + x.q) : 0;
+      const dead = !led.l || led.l < addDays(D, -dd), cat = phClass(plc, st, dead, P), unk = !led.f && (!sn || sn === start);
+      X.n++; X.cnt[cat]++; X.q += x.q; X.v += x.v; if (ok.has(cat)) X.ok++; else X.badV += x.v; if (unk) X.unk++;
+      rows.push({ c, k, sku: x.sku, q: x.q, v: x.v, sold, st, plc, entry: entry === '2000-01-01' ? '' : entry, old: sn === '2000-01-01', last: led.l, cat, unk, ok: ok.has(cat) });
+    }
+    X.pct = X.n ? X.ok / X.n : null; per[c] = X; }
+  return (App.phCalc = { key, rows, per });
+}
+/* dipanggil setelah upload Item DSR / Export by Bin (dan tombol admin): catat tanggal masuk, rekap penjualan bulan yang berubah, simpan ringkasan harian */
+async function phSync(say, invItems, all) {
+  say = say || (() => { });
+  if (!App.mst || App.mst.status !== 'ok') { try { await loadMaster(); } catch (e) { } }
+  const idx = await api('phinfo'); idx.v = idx.v || {};
+  for (const p of invItems || []) {
+    const add = {}; let n = 0;
+    for (const S of Object.values(p.stores || {})) { const A = add[S.code] = {}; for (const sku in S.items) { const e = S.items[sku]; if (e[0] > 0 && /^\d{12}$/.test(sku) && !isPB(sku)) { const k = phCw(sku); if (!A[k]) { A[k] = p.date; n++; } } } }
+    if (n) { say('Mencatat tanggal masuk barang (kesehatan barang)…'); await withRetry(() => apiPost({ a: 'phseen', add, date: p.date })); }
+  }
+  /* belum pernah mencatat stok: pakai stok yang sudah ada sebagai catatan pertama */
+  if (!idx.seenStart && !(invItems || []).length) {
+    if (!App.stockLoaded) { try { await loadStock(); } catch (e) { } }
+    const add = {}; let n = 0, d0 = '';
+    for (const c in App.stock || {}) { const S = App.stock[c], A = add[c] = {}; if (S.date && S.date > d0) d0 = S.date; for (const sku in S.items || {}) { const e = S.items[sku]; if (e[0] > 0 && /^\d{12}$/.test(sku) && !isPB(sku)) { const k = phCw(sku); if (!A[k]) { A[k] = S.date || todayISO(); n++; } } } }
+    if (n) { say('Mencatat stok saat ini sebagai catatan pertama…'); await withRetry(() => apiPost({ a: 'phseen', add, date: d0 || todayISO() })); }
+  }
+  const months = Object.keys(App.index.sales).sort(), need = all ? months : months.filter(m => idx.v[m] !== verOf(App.index.sales[m]));
+  let i = 0;
+  for (const m of need) { i++; say(`Rekap penjualan ${fmtMonth(m)} untuk kesehatan barang (${i}/${need.length})…`); const d = await phMonthAgg(m); await withRetry(() => apiPost({ a: 'phm', m, ver: verOf(App.index.sales[m]), d })); }
+  if (!App.stockLoaded) { try { await loadStock(); } catch (e) { } }
+  App.ph = null; const PH = await phLoad(true), R = phCalc(PH, Object.keys(App.stock || {})), rows = {}; let date = '';
+  for (const c in R.per) { const X = R.per[c]; rows[c] = [X.n, X.ok, X.cnt.SL, X.cnt.L, X.cnt.CL, X.cnt.SW, X.cnt.DS]; if (X.D > date) date = X.D; }
+  if (date && Object.keys(rows).length) { say('Menyimpan ringkasan harian kesehatan barang…'); await withRetry(() => apiPost({ a: 'phhist', date, rows })); }
+  App.ph = null; App.phCalc = null;
+}
+/* file Product Performance HO (±17 MB, ratusan ribu baris): dibaca bertahap langsung dari zip, hanya toko area yang disimpan */
+async function phZipStream(file, name) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 70000)).arrayBuffer());
+  let eo = -1; for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { eo = i; break; }
+  if (eo < 0) throw new Error('File bukan .xlsx yang valid.');
+  const cdSize = tail.getUint32(eo + 12, true), cdOff = tail.getUint32(eo + 16, true), cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer()), dec = new TextDecoder();
+  for (let p = 0; p < cd.byteLength;) {
+    const meth = cd.getUint16(p + 10, true), csz = cd.getUint32(p + 20, true), nl = cd.getUint16(p + 28, true), el = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true), lo = cd.getUint32(p + 42, true);
+    const nm = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl)); p += 46 + nl + el + cl; if (nm !== name) continue;
+    const lh = new DataView(await file.slice(lo, lo + 30).arrayBuffer()), st = lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true), s = file.slice(st, st + csz).stream();
+    return meth === 0 ? s : s.pipeThrough(new DecompressionStream('deflate-raw'));
+  }
+  return null;
+}
+async function phTextEach(stream, sep, fn) { const r = stream.pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
+  for (;;) { const { value, done } = await r.read(); if (done) break; buf += value; let i; while ((i = buf.indexOf(sep)) >= 0) { fn(buf.slice(0, i)); buf = buf.slice(i + sep.length); } } }
+async function phParseHo(file) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('Browser ini belum mendukung pembacaan file besar. Pakai Chrome/Edge terbaru di PC.');
+  const unx = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const ss = [], sst = await phZipStream(file, 'xl/sharedStrings.xml');
+  if (sst) await phTextEach(sst, '</si>', si => { let t = ''; si.replace(/<t[^>]*>([^<]*)<\/t>/g, (_, x) => { t += x; return ''; }); ss.push(unx(t)); });
+  const sh = await phZipStream(file, 'xl/worksheets/sheet1.xml'); if (!sh) throw new Error('Sheet pertama tidak ditemukan.');
+  const re = /<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>(?:<f[^>]*>[^<]*<\/f>|<f[^>]*\/>)?(?:<v>([^<]*)<\/v>|<is><t[^>]*>([^<]*)<\/t><\/is>)?<\/c>)/g;
+  const row = r => { const o = {}; let m; re.lastIndex = 0; while ((m = re.exec(r))) { let v = m[3] != null ? m[3] : m[4]; if (v == null) continue; if (/t="s"/.test(m[2])) v = ss[+v]; else v = unx(v); o[m[1]] = String(v).trim(); } return o; };
+  const want = new Set(storeCodes()), st = {}; let H = null, n = 0, all = 0;
+  await phTextEach(sh, '</row>', r => { const o = row(r.slice(r.indexOf('<row')));
+    if (!H) { const ks = Object.keys(o); const f = rx => ks.find(k => rx.test(String(o[k]).toLowerCase().replace(/[^a-z]/g, ''))); const site = f(/^site$/), sku = f(/^sku$/), perf = f(/productperformance/);
+      if (site && sku && perf) H = { site, sku, perf }; return; }
+    all++; const c = String(o[H.site] || '').replace(/\.0$/, ''), code = PH_HO[String(o[H.perf] || '').toUpperCase().trim()];
+    if (!want.has(c) || !code) return; (st[c] || (st[c] = {}))[String(o[H.sku]).toUpperCase()] = code; n++; });
+  if (!H) throw new Error('Kolom Site, SKU & Product Performance tidak ditemukan. Pastikan ini file Product Performance dari HO.');
+  if (!n) throw new Error('Tidak ada baris untuk toko area di file ini.');
+  return { st, n, all, stores: Object.keys(st).length };
+}
+function phHoDate(name) {
+  const t = todayISO(), dm = /(?:^|[^0-9])(\d{1,2})[_.-](\d{1,2})[_ .-]/.exec(String(name).replace(/^[0-9a-f]{8}-/i, ''));
+  let d = dateFromFilename(name) || ''; if (!d && dm && +dm[2] >= 1 && +dm[2] <= 12) { d = t.slice(0, 4) + '-' + pad(+dm[2]) + '-' + pad(+dm[1]); if (d > t) d = (+t.slice(0, 4) - 1) + d.slice(4); }
+  return d || t;
+}
+async function phHoUpload(file) {
+  const msg = $('#phHoMsg'), say = t => { if (msg) msg.textContent = t; };
+  try {
+    say('Membaca file ' + file.name + '…'); const t0 = performance.now(), R = await phParseHo(file);
+    const dm = /(?:^|[^0-9])(\d{1,2})[_.-](\d{1,2})[_ .-]/.exec(file.name.replace(/^[0-9a-f]{8}-/i, '')), t = todayISO();
+    let date = dateFromFilename(file.name) || ''; if (!date && dm && +dm[2] >= 1 && +dm[2] <= 12) { date = t.slice(0, 4) + '-' + pad(+dm[2]) + '-' + pad(+dm[1]); if (date > t) date = (+t.slice(0, 4) - 1) + date.slice(4); } date = date || t;
+    say(`${fmtN(R.all)} baris dibaca (${((performance.now() - t0) / 1000).toFixed(1)} dtk), ${fmtN(R.n)} baris untuk ${R.stores} toko area. Menyimpan…`);
+    await withRetry(() => apiPost({ a: 'phho', date, file: file.name, st: R.st }));
+    /* bekal awal PLC: barang yang HO nilai Slow / Dead Stock pasti sudah lama di toko */
+    const add = {}; let k = 0; for (const c in R.st) for (const cw in R.st[c]) if (R.st[c][cw] === 'SW' || R.st[c][cw] === 'DS') { (add[c] || (add[c] = {}))[cw] = '2000-01-01'; k++; }
+    if (k) await withRetry(() => apiPost({ a: 'phseen', add }));
+    App.ph = null; App.phCalc = null; toast(`File HO tersimpan: ${fmtN(R.n)} SKU, ${fmtN(k)} ditandai barang lama`); render();
+  } catch (e) { console.error(e); say('Gagal: ' + errMsg(e)); }
+}
+function pageHealth(view) {
+  const P = PHP();
+  setHead('Kesehatan Barang', 'Persentase barang sehat per toko dari PLC & sell-through · basis jumlah SKU (artikel-warna) · dihitung dari stok (Export by Bin) & Item DSR');
+  if (!Object.keys(App.stock || {}).length) { view.innerHTML = '<div class="empty-state"><h2>Stok belum ada</h2><p class="muted">Upload Export by Bin di Kelola data.</p></div>'; return; }
+  if (!App.ph || App.ph.key !== phKey()) {
+    view.innerHTML = '<div class="loading"><span class="spin"></span>Menyiapkan data kesehatan barang…</div>';
+    phLoad().then(() => { if (App.page === 'health') render(); }, e => { App.ph = { key: phKey(), err: errMsg(e) }; if (App.page === 'health') render(); });
+    return;
+  }
+  const PH = App.ph;
+  if (PH.err) { view.innerHTML = `<div class="empty-state"><h2>Data kesehatan barang belum bisa dimuat</h2><p class="muted">${esc(PH.err)}</p><p class="small muted">Pastikan Code.gs versi 40 sudah dideploy.</p></div>`; return; }
+  const U = App.ui, codes = Object.keys(App.stock).filter(c => typeOk(c));
+  const adminBtn = App.admin ? `<button class="btn sm pri" id="phSync">${PH.built.length ? 'Perbarui sekarang' : 'Bangun data (sekali, ±1–3 menit)'}</button>` : '';
+  if (!PH.built.length) { view.innerHTML = `<div class="stack">${phParamCard(P, PH)}<div class="empty-state"><h2>Data kesehatan barang belum dibangun</h2><p class="muted">${App.admin ? 'Klik tombol di bawah sekali. Rekap penjualan dari semua Item DSR (' + esc(fmtMonth(PH.months[0] || '')) + ' – sekarang) akan disusun dan disimpan. Setelah itu otomatis diperbarui setiap upload Item DSR / Export by Bin.' : 'Admin belum membangun data kesehatan barang.'}</p>${adminBtn}<p class="small muted" id="phMsg"></p></div></div>`; return; }
+  const R = phCalc(PH, codes), per = codes.map(c => R.per[c]).filter(Boolean);
+  const T = { n: 0, ok: 0, cnt: { SL: 0, L: 0, CL: 0, SW: 0, DS: 0 }, v: 0, badV: 0, unk: 0 };
+  for (const X of per) { T.n += X.n; T.ok += X.ok; T.v += X.v; T.badV += X.badV; T.unk += X.unk; for (const k in X.cnt) T.cnt[k] += X.cnt[k]; }
+  const D = per.map(x => x.D).sort().pop() || '', mD = D.slice(0, 7), TG = PH.tgt || { st: {}, br: {} };
+  /* target % barang sehat per toko untuk bulan tanggal stok; toko tanpa target di file memakai target default */
+  const tgOf = c => { const t = ((TG.st || {})[c] || {})[mD]; return t ? { v: t, src: 'file' } : { v: P.tgt / 100, src: 'default' }; };
+  for (const X of per) { X.tg = tgOf(X.c); X.ach = X.pct != null && X.tg.v ? X.pct / X.tg.v : null; }
+  const allSel = !stPick().length && !App.ui.typeF && !scopeOn();
+  const brT = allSel && (TG.br || {})[mD] ? (TG.br || {})[mD] : (T.n ? per.reduce((a, X) => a + X.tg.v * X.n, 0) / T.n : P.tgt / 100);
+  const pct = T.n ? T.ok / T.n : null, tg = brT, achB = pct != null && tg ? pct / tg : null;
+  const colA = a => a == null ? '#64748B' : a >= 1 ? '#15803D' : a >= .95 ? '#CA8A04' : '#B91C1C', colP = v => colA(v != null && tg ? v / tg : null);
+  /* HO */
+  const HO = PH.ho && PH.ho.date && PH.ho.date >= addDays(D || todayISO(), -14) ? PH.ho : null, hoPer = {}; if (HO && HO.st) for (const c of codes) { const m = HO.st[c]; if (!m) continue; let n = 0, ok = 0; for (const k in m) { n++; if (P.ok.includes(m[k])) ok++; } hoPer[c] = { n, ok, pct: n ? ok / n : null }; }
+  const match = {}; if (HO && HO.st) for (const r of R.rows) { const h = (HO.st[r.c] || {})[r.k]; if (!h || !PH_NM[h]) continue; const x = match[r.c] || (match[r.c] = { n: 0, eq: 0 }); x.n++; if (h === r.cat) x.eq++; }
+  const tile = (l, v, s, bg) => `<div class="pt-tile" ${bg ? `style="background:${bg}"` : ''}><span>${l}</span><b>${v}</b><small>${s || ''}</small></div>`;
+  const srows = per.map(X => ({ c: X.c, name: sName(X.c), n: X.n, ok: X.ok, pct: X.pct, tg: X.tg.v, tgSrc: X.tg.src, ach: X.ach, ...X.cnt, badV: X.badV, unk: X.unk, ho: hoPer[X.c] ? hoPer[X.c].pct : null, mt: match[X.c] && match[X.c].n ? match[X.c].eq / match[X.c].n : null }));
+  /* per MC Lv3 */
+  const inCodes = new Set(codes), MC = new Map();
+  for (const r of R.rows) { if (!inCodes.has(r.c)) continue; const it = mItem(r.k), l3 = (it && it.l3) || artInfo(artOf(r.sku)).c3 || '–'; const x = MC.get(l3) || MC.set(l3, { k: l3, n: 0, ok: 0, SW: 0, DS: 0 }).get(l3); x.n++; if (r.ok) x.ok++; if (r.cat === 'SW') x.SW++; if (r.cat === 'DS') x.DS++; }
+  const mrows = [...MC.values()].map(x => ({ ...x, pct: x.n ? x.ok / x.n : null }));
+  /* detail */
+  const fs = ['bad', 'SW', 'DS', 'unk', 'all'].includes(U.phF) ? U.phF : 'bad', fst = codes.includes(U.phS) ? U.phS : '';
+  const drows = R.rows.filter(r => inCodes.has(r.c) && (!fst || r.c === fst) && (fs === 'all' || (fs === 'bad' ? !r.ok : fs === 'unk' ? r.unk : r.cat === fs))).map(r => { const it = mItem(r.k), inf = artInfo(artOf(r.sku)); return { ...r, name: (it && it.n) || inf.name || r.k, l3: (it && it.l3) || inf.c3 || '' }; });
+  const hist = Object.keys(PH.hist || {}).sort().slice(-60);
+  view.innerHTML = `<div class="stack ph">
+    <div class="filters" style="margin:0">${stSel('phStore', stBase())}<span class="small muted">stok per ${esc(fmtDate(D))} · penjualan ${esc(fmtMonth(PH.built[0]))} – ${esc(fmtDateS(App.lastDate || D))}</span>${PH.stale.length ? `<span class="small" style="color:#C2410C">⚠ rekap ${PH.stale.length} bulan belum diperbarui${App.admin ? '' : ' (menunggu admin)'}</span>` : ''}${App.admin && PH.stale.length ? adminBtn : ''}<span class="small muted" id="phMsg"></span></div>
+    <div class="pt-tiles ph-tiles">
+      ${tile('BS Actual (% sehat)', fmtPct(pct, 1), `${fmtN(T.ok)} dari ${fmtN(T.n)} SKU`, '#0B1B4A')}
+      ${tile('BS Target · %Ach', fmtPct(achB, 2), `target ${fmtPct(tg, 1)} · ${esc(fmtMonth(mD))}`, colA(achB))}
+      ${PH_CAT.map(([k, nm, c]) => tile(nm, fmtN(T.cnt[k]), fmtPct(T.n ? T.cnt[k] / T.n : null, 1) + ' dari SKU', c)).join('')}
+      ${tile('Nilai stok tidak sehat', fmtRpS(T.badV), fmtPct(T.v ? T.badV / T.v : null, 1) + ' dari nilai stok', '#0B1B4A')}
+    </div>
+    ${T.unk ? `<div class="note small">${fmtN(T.unk)} SKU belum pernah terjual sejak ${esc(fmtMonth(PH.built[0]))} dan tanggal masuknya belum diketahui, jadi sementara dianggap produk baru (≤ ${P.plc} bln). ${HO ? '' : 'Upload file Product Performance HO di Kelola data supaya barang lama di antaranya langsung terdeteksi.'}</div>` : ''}
+    <section class="card"><div class="card-h"><h3>Per toko</h3><span class="small muted">basis jumlah SKU (artikel-warna) · klik judul kolom untuk urutkan</span></div>
+      <div class="gw-colt">${tbl('phSt', { rows: srows, sort: { k: 'ach', dir: 'asc' }, limit: 40, onRow: r => { App.ui.phS = r.c; render(); setTimeout(() => { const el = $('#phDet'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 50); }, cols: [
+        { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
+        { k: 'n', label: 'SKU', r: 1, h: r => fmtN(r.n) }, { k: 'ok', label: 'Sehat', r: 1, h: r => fmtN(r.ok) },
+        { k: 'tg', label: 'BS Target', r: 1, cls: 'gw-c2 gw-s', h: r => fmtPct(r.tg, 1) + (r.tgSrc === 'default' ? '<span class="sub">default</span>' : '') },
+        { k: 'pct', label: 'BS Actual', r: 1, cls: 'gw-c2', h: r => `<b>${fmtPct(r.pct, 1)}</b>` },
+        { k: 'ach', label: '%Ach', r: 1, cls: 'gw-c2', h: r => `<b style="color:${colA(r.ach)}">${fmtPct(r.ach, 2)}</b><div class="perf-mini" style="margin-left:auto"><i style="width:${Math.min(100, Math.round((r.ach || 0) * 100))}%;background:${colA(r.ach)}"></i></div>` },
+        ...PH_CAT.map(([k, nm]) => ({ k, label: nm, r: 1, cls: k === 'SW' || k === 'DS' ? 'gw-c5' : 'gw-c4', h: r => fmtN(r[k]) + `<span class="sub">${fmtPct(r.n ? r[k] / r.n : null, 1)}</span>` })),
+        { k: 'badV', label: 'Nilai tidak sehat', r: 1, h: r => fmtRpS(r.badV) },
+        ...(HO ? [{ k: 'ho', label: 'BS HO', r: 1, cls: 'gw-c1 gw-s', h: r => fmtPct(r.ho, 1) }, { k: 'mt', label: 'Status sama dgn HO', r: 1, cls: 'gw-c1', h: r => fmtPct(r.mt, 0) }] : [])] })}</div>
+      ${HO ? `<p class="small muted" style="margin:8px 0 0">BS HO = % barang sehat menurut file Product Performance HO (${esc(fmtDate(HO.date))}). "Status sama" = porsi SKU yang statusnya sama antara hitungan dashboard & HO.</p>` : ''}</section>
+    <div class="perf-2">
+      <section class="card"><div class="card-h"><h3>Per kategori (MC Lv3)</h3></div>${tbl('phMc', { rows: mrows, sort: { k: 'pct', dir: 'asc' }, limit: 12, cols: [
+        { k: 'k', label: 'MC Lv3', h: r => `<b>${esc(r.k)}</b>` }, { k: 'n', label: 'SKU', r: 1, h: r => fmtN(r.n) }, { k: 'pct', label: '% Sehat', r: 1, h: r => `<b style="color:${colP(r.pct)}">${fmtPct(r.pct, 1)}</b>` },
+        { k: 'SW', label: 'Slow', r: 1, h: r => fmtN(r.SW) }, { k: 'DS', label: 'Dead', r: 1, h: r => fmtN(r.DS) }] })}</section>
+      <section class="card"><div class="card-h"><h3>Tren % barang sehat</h3><span class="small muted">${hist.length ? 'per tanggal stok' : 'mulai tercatat setelah upload berikutnya'}</span></div>${hist.length > 1 ? '<div class="chart-box" style="height:240px"><canvas id="phTr"></canvas></div>' : `<p class="small muted">${hist.length ? 'Baru ada 1 tanggal (' + esc(fmtDate(hist[0])) + '). Grafik muncul setelah ada 2 tanggal atau lebih.' : 'Belum ada riwayat.'}</p>`}</section>
+    </div>
+    <section class="card" id="phDet"><div class="card-h" style="flex-wrap:wrap;gap:8px"><div><h3>Daftar artikel</h3><p class="small muted">${fmtN(drows.length)} SKU</p></div>
+      <div class="filters" style="margin:0 0 0 auto"><select id="phS" class="inp"><option value="">Semua toko</option>${codes.map(c => `<option value="${esc(c)}" ${fst === c ? 'selected' : ''}>${esc(sName(c))}</option>`).join('')}</select>
+      <div class="seg">${[['bad', 'Tidak sehat'], ['SW', 'Slow'], ['DS', 'Dead Stock'], ['unk', 'PLC belum pasti'], ['all', 'Semua']].map(([k, t]) => `<button data-phf="${k}" class="${fs === k ? 'on' : ''}">${t}</button>`).join('')}</div></div></div>
+      ${tbl('phDt', { rows: drows, sort: { k: 'v', dir: 'desc' }, limit: 100, empty: 'Tidak ada artikel untuk filter ini 👍', cols: [
+        { k: 'name', label: 'Artikel', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.k)}${r.l3 ? ' · ' + esc(r.l3) : ''}</span>` },
+        ...(fst ? [] : [{ k: 'c', label: 'Toko', h: r => esc(sName(r.c)) }]),
+        { k: 'cat', label: 'Status', h: r => phBadge(r.cat) + (r.unk ? ' <span class="small muted" title="tanggal masuk belum diketahui">?</span>' : '') },
+        { k: 'plc', label: 'PLC', r: 1, h: r => r.old && !r.entry ? `> ${P.plc} bln` : fmtX(r.plc, 1) + ' bln' },
+        { k: 'st', label: 'Sell-through', r: 1, h: r => fmtPct(r.st, 0) }, { k: 'sold', label: 'Terjual', r: 1, h: r => fmtN(r.sold) }, { k: 'q', label: 'Stok', r: 1, h: r => fmtN(r.q) },
+        { k: 'v', label: 'Nilai stok', r: 1, h: r => fmtRpS(r.v) }, { k: 'last', label: 'Terakhir terjual', r: 1, h: r => r.last ? fmtDateS(r.last) + ' ' + r.last.slice(2, 4) : '<span class="muted">belum pernah</span>' }] })}</section>
+    ${phParamCard(P, PH)}
+  </div>`;
+  const cv = $('#phTr');
+  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(d => { let n = 0, ok = 0; for (const c of codes) { const x = (PH.hist[d] || {})[c]; if (x) { n += x[0]; ok += x[1]; } } return n ? +(ok / n * 100).toFixed(1) : null; });
+    App.charts.push(new Chart(cv, { type: 'line', data: { labels: hist.map(d => fmtDateS(d)), datasets: [{ label: '% sehat', data: pts, borderColor: '#13806F', backgroundColor: '#13806F', tension: .25, pointRadius: 2, borderWidth: 2 }, { label: 'Target', data: hist.map(d => +(((allSel && (TG.br || {})[d.slice(0, 7)]) || (T.n ? per.reduce((a, X) => a + ((((TG.st || {})[X.c] || {})[d.slice(0, 7)]) || P.tgt / 100) * X.n, 0) / T.n : P.tgt / 100)) * 100).toFixed(1)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.5 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmtX(c.parsed.y, 1) + '%' } } }, scales: { y: { ticks: { callback: v => v + '%' } }, x: { grid: { display: false } } } } })); }
+}
+function phParamCard(P, PH) {
+  const A = App.admin, inp = (id, v, lbl, sfx) => `<label class="ph-in"><span>${lbl}</span>${A ? `<input type="number" class="inp" id="${id}" value="${esc(v)}" min="0" max="100" step="1">` : `<b>${esc(v)}${sfx || ''}</b>`}</label>`;
+  const rule = [[`≤ ${P.plc} bln`, `≥ ${P.l}%`, 'SL'], [`≤ ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'L'], [`≤ ${P.plc} bln`, `≤ ${P.cl}%`, 'CL'], [`> ${P.plc} bln`, `≥ ${P.sl}%`, 'SL'], [`> ${P.plc} bln`, `≥ ${P.l}% & < ${P.sl}%`, 'L'], [`> ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'CL'], [`> ${P.plc} bln`, `≤ ${P.cl}%`, 'SW'], [`> ${P.plc} bln`, `tidak terjual ${P.dead} bulan terakhir`, 'DS']];
+  const ho = PH && PH.ho;
+  return `<section class="card ph-param"><div class="card-h"><h3>⚙️ Parameter performance</h3><span class="small muted">${A ? 'bisa diubah admin · berlaku langsung untuk semua pengguna' : 'diatur admin'}</span></div>
+    <div class="ph-pgrid">
+      <div><p class="small muted" style="margin:0 0 8px">Kategori dari PLC (bulan sejak masuk toko) dan sell-through sejak masuk.</p>
+        <div class="ph-inputs">${inp('phPlc', P.plc, 'Batas PLC produk baru (bulan)', ' bln')}${inp('phSl', P.sl, 'Sangat Laku, ST ≥ (%)', '%')}${inp('phL', P.l, 'Laku, ST ≥ (%)', '%')}${inp('phCl', P.cl, 'Slow / Cukup Laku, ST ≤ (%)', '%')}${inp('phDead', P.dead, 'Dead Stock: tidak terjual (bulan)', ' bln')}${inp('phTgt', P.tgt, 'Target default (toko tanpa target di file)', '%')}</div>
+        <div class="ph-chk">${A ? `<span class="small"><b>Dihitung sehat:</b></span>${PH_CAT.map(([k, nm]) => `<label><input type="checkbox" data-phok="${k}" ${P.ok.includes(k) ? 'checked' : ''}> ${nm}</label>`).join('')}<label><input type="checkbox" id="phEiger" ${P.eiger ? 'checked' : ''}> Hanya brand EIGER</label>` : `<span class="small">Dihitung sehat: <b>${P.ok.map(k => PH_NM[k]).join(', ')}</b>${P.eiger ? ' · hanya brand EIGER' : ''}</span>`}</div>
+        ${A ? '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" id="phSave">Simpan parameter</button><button class="btn sm" id="phReset">Kembalikan default</button></div>' : ''}</div>
+      <div>${`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>PLC</th><th>Sell-through</th><th>Performance</th></tr></thead><tbody>${rule.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${phBadge(r[2])}</td></tr>`).join('')}</tbody></table></div>`}</div>
+    </div>
+    <details class="small" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Cara hitung & sumber data</summary>
+      <ul class="ph-ul">
+        <li><b>SKU</b> = artikel-warna (mis. 910000358.BLK) yang ada stoknya di toko (Export by Bin, tanpa damage). % barang sehat = SKU sehat ÷ semua SKU.</li>
+        <li><b>Tanggal masuk</b> = paling awal dari: penjualan pertama di Item DSR (data sejak ${esc(fmtMonth((PH && PH.months[0]) || ''))}), pertama kali terlihat di stok (dicatat sejak ${esc(PH && PH.idx.seenStart ? fmtDate(PH.idx.seenStart) : 'upload stok berikutnya')}), atau ditandai barang lama dari file HO.</li>
+        <li><b>PLC</b> = bulan dari tanggal masuk sampai tanggal stok. <b>Sell-through</b> = terjual sejak masuk ÷ (terjual + stok sekarang).</li>
+        <li><b>Dead Stock</b> hanya untuk PLC > ${P.plc} bln yang tidak terjual ${P.dead} bulan terakhir. Penjualan sebelum ${esc(fmtMonth((PH && PH.months[0]) || ''))} tidak terbaca, jadi sell-through barang yang sangat lama bisa sedikit lebih rendah.</li>
+        <li><b>BS Target</b> per toko dari file Target BS bulan berjalan (toko yang tidak ada di file memakai target default). <b>%Ach</b> = BS Actual ÷ BS Target. Target branch memakai baris branch di file bila semua toko dipilih.</li>
+        <li>Diperbarui otomatis setiap upload Item DSR atau Export by Bin.</li>
+      </ul></details>
+    ${A ? `<div class="ph-ho"><b>Upload di Kelola data:</b> file <b>Target BS</b> (target % barang sehat per toko per bulan) dan file <b>Product Performance HO</b> dari IC (opsional: bekal tanggal masuk barang lama & kolom pembanding BS HO, tampil bila file ≤ 14 hari).
+      ${PH && PH.tgt ? `<div class="small muted">Target: ${esc(PH.tgt.file || '')} · ${esc(Object.keys(Object.values(PH.tgt.st || {})[0] || {}).length + ' bulan')}</div>` : ''}
+      ${ho ? `<span class="small muted">Terakhir: ${esc(ho.file || '')} · ${esc(fmtDate(ho.date))}</span>` : ''}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn sm" id="phRebuild">Hitung ulang semua bulan</button><span class="small muted" id="phHoMsg"></span></div></div>` : ''}
+  </section>`;
+}
+document.addEventListener('click', async e => {
+  const t = e.target; if (!t || !t.closest || App.page !== 'health') return;
+  const f = t.closest('[data-phf]'); if (f) { App.ui.phF = f.dataset.phf; render(); return; }
+  if (t.id === 'phSync' || t.id === 'phRebuild') { const m = $('#phMsg') || $('#phHoMsg'); t.disabled = true;
+    try { await phSync(x => { if (m) m.textContent = x; }, null, t.id === 'phRebuild'); toast('Kesehatan barang diperbarui'); } catch (er) { console.error(er); if (m) m.textContent = 'Gagal: ' + errMsg(er); t.disabled = false; return; }
+    render(); return; }
+  if (t.id === 'phReset') { saveSettings({ ph: Object.assign({}, PH_DEF) }, 'Parameter dikembalikan ke default'); return; }
+  if (t.id === 'phSave') { const g = id => { const v = Number(($('#' + id) || {}).value); return isFinite(v) ? v : null; };
+    const ph = { plc: g('phPlc'), sl: g('phSl'), l: g('phL'), cl: g('phCl'), dead: g('phDead'), tgt: g('phTgt'), eiger: !!($('#phEiger') || {}).checked, ok: [...document.querySelectorAll('[data-phok]')].filter(x => x.checked).map(x => x.dataset.phok) };
+    if ([ph.plc, ph.sl, ph.l, ph.cl, ph.dead, ph.tgt].some(v => v == null)) { toast('Isi semua parameter dengan angka'); return; }
+    if (!(ph.cl < ph.l && ph.l < ph.sl)) { toast('Urutan harus: Slow/Cukup Laku < Laku < Sangat Laku'); return; }
+    if (!ph.ok.length) { toast('Pilih minimal satu kategori yang dihitung sehat'); return; }
+    saveSettings({ ph }, 'Parameter performance disimpan'); return; }
+});
+document.addEventListener('change', e => { const t = e.target; if (!t || App.page !== 'health') return;
+  if (t.id === 'phS') { App.ui.phS = t.value; render(); return; }
+  if (t.id === 'phHo' && t.files && t.files[0]) phHoUpload(t.files[0]); });
 function pagePerf(view) {
   { const e = perfEnd(); setHead('Ringkasan Performance', (scopeOn() ? 'Toko ' + sName(App.ui.scope) : 'Branch Jateng 01 · semua toko') + (e ? ` · periode 1–${+e.slice(8)} ${fmtMonth(e.slice(0, 7))}${App.period.mode === 'range' || App.period.mode === 'day' ? ' (MTD s/d tanggal terpilih)' : ''}` : '') + ' · penjualan, target harian, saran tindakan, produk & stok'); }
   const key = (scopeOn() ? App.ui.scope : 'all') + '|' + perfEnd() + '|' + (App.ui.typeF || '');
@@ -8006,6 +8323,9 @@ function renderPending() {
       const extra = `<div class="d small" style="margin-top:4px">📄 ${esc(p.fmt || 'Breakdown Target')}${tsCodes.length ? ` · target toko ${fmtRpS(tsTot)}, sudah ditag ${fmtRpS(tt)}${Math.abs(tsTot - tt) > 1000 ? ` (<b style="color:var(--warn)">selisih ${fmtRpS(tsTot - tt)}</b>)` : ' ✓'}` : ''}${miss.length ? `<br><b style="color:var(--warn)">${miss.length} toko belum ditag:</b> ${miss.slice(0, 8).map(c => esc(c + ' ' + sName(c))).join(', ')}${miss.length > 8 ? ', …' : ''}` : ''}${p.pr ? `<br><b style="color:var(--warn)">${fmtN(p.pr)} baris *Adjustment Store kosong</b> → memakai Prorate Target (dibagi rata).` : ''}</div>`;
       return `<div class="pend-i"><span class="k" style="background:#13806F;color:#fff">Target per head</span><div><div class="f">${esc(p.file)}</div><div class="d">${R0.length} RA di ${stN} toko · total ${fmtRpS(tt)} · bulan <input type="month" class="inp sm" data-pmonth="${i}" value="${esc(p.month || '')}">${p.needMonth ? ' <b style="color:var(--warn)">pilih bulan</b>' : ''} · menggantikan target per head bulan yang sama</div>${extra}</div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`;
     }
+    if (p.kind === 'BST') { const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
+      return `<div class="pend-i"><span class="k" style="background:#15803D;color:#fff">Target barang sehat</span><div><div class="f">${esc(p.file)}</div><div class="d">${p.n} toko · ${ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '–'}${p.brL && Object.keys(p.branch).length ? ' · target branch ' + esc(p.brL) : ''}${p.miss.length ? ` · <b style="color:var(--warn)">${p.miss.length} toko tidak ada di file</b> (${p.miss.map(c => esc(sName(c))).join(', ')}) → pakai target default` : ''}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`; }
+    if (p.kind === 'PPH') return `<div class="pend-i"><span class="k" style="background:#0F3192;color:#fff">Product Performance HO</span><div><div class="f">${esc(p.file)}</div><div class="d">${fmtN(p.all)} baris dibaca · ${fmtN(p.n)} SKU untuk ${p.stores} toko Hub · tanggal ${esc(fmtDate(p.date))}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`;
     if (p.kind === 'WGT') {
       const warn = p.days !== dim(p.month) ? ` <b style="color:var(--warn)">hanya ${p.days} dari ${dim(p.month)} hari</b>` : '';
       return `<div class="pend-i"><span class="k">Bobot harian</span><div><div class="f">${esc(p.file)}</div><div class="d">${fmtMonth(p.month)} · ${p.days} hari · total ${fmtPct(p.rawSum, 2)}${warn}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`;
@@ -8064,6 +8384,7 @@ async function addFiles(files) {
   $('#saveMsg').textContent = 'Membaca file…';
   for (const f of files) {
     try {
+      if (/product[\s_-]*performance/i.test(f.name) && /\.xlsx$/i.test(f.name)) { $('#saveMsg').textContent = 'Membaca Product Performance HO (file besar, dibaca bertahap)…'; const R = await phParseHo(f); App.pending.push(Object.assign({ kind: 'PPH', file: f.name, date: phHoDate(f.name) }, R)); renderPending(); continue; }
       const buf = await f.arrayBuffer();
       if (/\.pdf$/i.test(f.name)) { $('#saveMsg').textContent = 'Membaca juknis PDF…'; App.pending.push(await parseJuknisPdf(buf, f.name)); renderPending(); continue; }
       for (const p of parseWorkbookAll(buf, f.name)) {
@@ -8256,6 +8577,21 @@ async function saveAll() {
       const pairs = [...new Set(p.rows.map(r => r[2] + '|' + r[0]))];
       logs.push({ id: uid(), scope: { pairs }, at: now, kind: 'LST', file: p.file, stores: new Set(p.rows.map(r => r[2])).size, info: 'lost sales ' + (p.from === p.to ? fmtDate(p.from) : fmtDate(p.from) + ' – ' + fmtDate(p.to)) + ', ' + p.rows.length + ' baris' });
     }
+    /* --- target barang sehat & Product Performance HO (Kesehatan Barang) --- */
+    for (const p of items.filter(p => p.kind === 'BST')) {
+      say('Menyimpan target barang sehat…');
+      await withRetry(() => apiPost({ a: 'phtgt', data: p.data, branch: p.branch, file: p.file }));
+      const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
+      logs.push({ id: uid(), scope: {}, at: now, kind: 'BST', file: p.file, stores: p.n, info: 'target barang sehat ' + (ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '') });
+    }
+    for (const p of items.filter(p => p.kind === 'PPH')) {
+      say('Menyimpan Product Performance HO…');
+      await withRetry(() => apiPost({ a: 'phho', date: p.date, file: p.file, st: p.st }));
+      const add = {}; let k = 0; for (const c in p.st) for (const cw in p.st[c]) if (p.st[c][cw] === 'SW' || p.st[c][cw] === 'DS') { (add[c] || (add[c] = {}))[cw] = '2000-01-01'; k++; }
+      if (k) await withRetry(() => apiPost({ a: 'phseen', add }));
+      logs.push({ id: uid(), scope: {}, at: now, kind: 'PPH', file: p.file, stores: p.stores, info: 'Product Performance HO ' + fmtDate(p.date) + ', ' + fmtN(p.n) + ' SKU' });
+    }
+    if (items.some(p => p.kind === 'BST' || p.kind === 'PPH')) { App.ph = null; App.phCalc = null; }
     /* --- bobot harian --- */
     for (const p of items.filter(p => p.kind === 'WGT')) {
       say('Menyimpan bobot harian…');
@@ -8272,6 +8608,11 @@ async function saveAll() {
     if ((invSaved || mstSaved) && katAutoOn()) {
       try { const ks = await katalogPublish(say); toast(`Katalog customer terbit: ${fmtN(ks.products)} produk di ${ks.stores} toko`); }
       catch (ke) { console.error(ke); toast('Data tersimpan, tapi katalog gagal terbit: ' + errMsg(ke), 6000); }
+    }
+    /* Kesehatan Barang: catat tanggal masuk barang & perbarui rekap penjualan bulan yang berubah */
+    if (Object.keys(pend).length || invSaved) {
+      try { await phSync(say, items.filter(p => p.kind === 'INV')); }
+      catch (pe) { console.error(pe); toast('Data tersimpan, tapi kesehatan barang gagal diperbarui: ' + errMsg(pe) + '. Buka menu Kesehatan Barang lalu klik Perbarui.', 7000); }
     }
     toast('Data tersimpan di spreadsheet. Semua yang membuka link sekarang melihat data ini.');
     render();
@@ -8474,7 +8815,7 @@ function settingsChange(t) {
 /* ================= navigasi & event ================= */
 /* ---------- alamat link per menu (#/nama-menu) ---------- */
 const SLUG = { satr: 'sa-tr', sabo: 'sa-bo', report: 'monitoring-sales', trend: 'sales-trend', promo: 'kontribusi-promo', omni: 'omnichannel', eac: 'sales-member-eac', ra: 'ra-performance', pareto: 'product-pareto', growth: 'growth', toko: 'per-toko',
-  produk: 'produk', transfer: 'saran-transfer', ro: 'saran-repeat-order', promostock: 'stok-dcnp-smds', detention: 'detention-stock', lost: 'lost-sales', pica: 'analisa-pica', juknis: 'promo', admin: 'kelola-data', settings: 'pengaturan', home: 'home', bc: 'blind-counting', omset: 'share-omset', ops_approval: 'ops/approval', ops_task: 'ops/task', ops_info: 'ops/informasi', ops_ess: 'ops/ess' };
+  produk: 'produk', transfer: 'saran-transfer', ro: 'saran-repeat-order', promostock: 'stok-dcnp-smds', health: 'kesehatan-barang', detention: 'detention-stock', lost: 'lost-sales', pica: 'analisa-pica', juknis: 'promo', admin: 'kelola-data', settings: 'pengaturan', home: 'home', bc: 'blind-counting', omset: 'share-omset', ops_approval: 'ops/approval', ops_task: 'ops/task', ops_info: 'ops/informasi', ops_ess: 'ops/ess' };
 const PAGE_OF = Object.fromEntries(Object.entries(SLUG).map(([k, v]) => [v, k]));
 function hashFor() { const sl = SLUG[App.page] || 'monitoring-sales'; return '#/' + sl + (App.page === 'toko' && App.ui.store ? '/' + App.ui.store : ''); }
 function applyHash() {

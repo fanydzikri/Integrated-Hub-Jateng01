@@ -1113,6 +1113,14 @@ body.shot.sb-on .shell{margin-left:0}
 .gw-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:12px 0 8px}
 .gw-legend b{margin-right:6px}
 .gw-legend span{padding:3px 10px;border-radius:999px;font-weight:700;color:#334}
+
+.gw-colt .tbl th.gw-c6,.gw-colt .tbl td.gw-c6,.gw-legend .gw-c6{background:#EEF1F4}
+.pc-best{color:#D4A017;font-size:13px}
+.pr-tabs{align-self:flex-start}
+.msel-q{width:100%;margin:6px 0;height:34px}
+body.shot .pr-tabs{display:none!important}
+@media (min-width:761px){.gw-colt.pr-cmp .tbl td:first-child,.gw-colt.pr-cmp .tbl th:first-child{min-width:260px;max-width:340px}}
+@media (max-width:760px){.gw-colt .tbl td:first-child,.gw-colt .tbl th:first-child{min-width:120px;max-width:150px}}
 </style>
 </head>
 <body>
@@ -2483,14 +2491,16 @@ const targetFor = (c, R) => R.monthMode ? monthTarget(c, R.month) : proratedTarg
 const ML = v => Array.isArray(v) ? v.map(String) : (v == null || v === '' ? [] : [String(v)]);
 const inML = (v, x) => { const a = ML(v); return !a.length || a.includes(String(x)); };
 const MSEL_SET = {
+  prPick: a => { App.ui.prPick = a; App.ui.prOne = ''; },
   typeF: a => { App.ui.typeF = a.join(','); App.cache.tr = null; }
 };
 function msel(key, label, opts, cur) {
   opts = opts.map(o => Array.isArray(o) ? [String(o[0]), String(o[1])] : [String(o), String(o)]);
   const C = ML(cur), on = opts.filter(o => C.includes(o[0])), part = on.length && on.length < opts.length;
-  const sum = !part ? 'Semua' : on.length <= 2 ? on.map(o => o[1]).join(', ') : on.length + ' dipilih';
+  const sum = !part ? 'Semua' : on.length <= 2 && on.map(o => o[1]).join(', ').length <= 40 ? on.map(o => o[1]).join(', ') : on.length + ' dipilih';
   return `<details class="msel${part ? ' act' : ''}" data-msel="${esc(key)}"><summary><span class="ml">${esc(label)}</span><b>${esc(sum)}</b><i class="mc">▾</i></summary><div class="msel-pop">
     <div class="msel-top"><button type="button" class="btn sm" data-mselall="1">☑ Pilih semua</button><button type="button" class="btn sm" data-mselall="0">☐ Kosongkan</button></div>
+    ${opts.length > 8 ? '<input type="search" class="inp msel-q" placeholder="Cari…" aria-label="Cari pilihan">' : ''}
     <div class="msel-list">${opts.map(([v, t]) => `<label><input type="checkbox" value="${esc(v)}" ${C.includes(v) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('') || '<p class="small muted">Tidak ada pilihan.</p>'}</div>
     <button type="button" class="btn primary sm msel-ok" data-mselok="1">Terapkan</button></div></details>`;
 }
@@ -2507,7 +2517,8 @@ document.addEventListener('click', e => {
   const ok = t.closest('[data-mselok]'); if (ok) { const d = ok.closest('.msel'); d.dataset.dirty = 1; d.open = false; return; }
   document.querySelectorAll('details.msel[open]').forEach(d => { if (!d.contains(t)) d.open = false; });
 }, true);
-document.addEventListener('change', e => { const d = e.target && e.target.closest && e.target.closest('.msel'); if (d) d.dataset.dirty = 1; }, true);
+document.addEventListener('change', e => { const d = e.target && e.target.closest && e.target.closest('.msel'); if (d && !e.target.classList.contains('msel-q')) d.dataset.dirty = 1; }, true);
+document.addEventListener('input', e => { const q = e.target; if (!q.classList || !q.classList.contains('msel-q')) return; const v = q.value.trim().toLowerCase(); q.closest('.msel').querySelectorAll('.msel-list label').forEach(l => { l.style.display = !v || l.textContent.toLowerCase().includes(v) ? '' : 'none'; }); }, true);
 document.addEventListener('toggle', e => { const d = e.target; if (!d.classList || !d.classList.contains('msel')) return;
   if (d.open) { document.querySelectorAll('details.msel[open]').forEach(x => { if (x !== d) x.open = false; }); const pop = d.querySelector('.msel-pop'); if (pop && innerWidth > 760) { pop.style.left = ''; pop.style.right = ''; const r = pop.getBoundingClientRect(); if (r.right > innerWidth - 8) { pop.style.left = 'auto'; pop.style.right = '0'; } } return; }
   if (d.dataset.dirty) mselApply(d); }, true);
@@ -3192,12 +3203,106 @@ function pageTrend(view) {
 }
 
 /* ================= halaman: Kontribusi Promo ================= */
+/* Kontribusi Promo › Bandingkan promo: pilih promo (beberapa sekaligus) di tanggal / bulan berjalan / rentang tertentu */
+function promoCmp(U, maxD, st) {
+  const per = ['day', 'month', 'range'].includes(U.prPer) ? U.prPer : 'month', D = U.prDate;
+  let from, to;
+  if (per === 'day') { from = to = D; }
+  else if (per === 'month') { from = D.slice(0, 7) + '-01'; to = D; }
+  else { to = U.prTo && U.prTo <= maxD ? U.prTo : D; from = U.prFrom && U.prFrom <= to ? U.prFrom : to.slice(0, 7) + '-01'; U.prFrom = from; U.prTo = to; }
+  const need = []; for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addMonths(m, 1)) if (App.index.sales[m] && !App.loaded.has(m)) need.push(m);
+  if (need.length) { ensureMonths(from, to).then(() => { if (App.page === 'promo') render(); }, loadFail); return { html: '<div class="loading"><span class="spin"></span>Mengambil data periode ini…</div>' }; }
+  const L = linesIn(from, to, st || null), NONE = '(Tanpa promo / harga normal)';
+  /* total per periode & per toko (untuk % kontribusi) */
+  const tot = { v: 0, trx: new Set() }, stT = new Map();
+  const P = new Map();
+  for (const l of L) { const v = VAL(l); tot.v += v; if (l.q > 0) tot.trx.add(l.s + l.d + l.o);
+    const t = stT.get(l.s) || stT.set(l.s, { v: 0, trx: new Set() }).get(l.s); t.v += v; if (l.q > 0) t.trx.add(l.s + l.d + l.o);
+    const k = l.pn || NONE; const x = P.get(k) || P.set(k, { k, v: 0, q: 0, disc: 0, trx: new Set(), days: new Set(), st: new Set() }).get(k);
+    x.v += v; if (!isPB(l.sku)) x.q += l.q; x.disc += (l.disc || l.pv || 0); if (l.q > 0) x.trx.add(l.s + l.d + l.o); x.days.add(l.d); x.st.add(l.s); }
+  const all = [...P.values()].sort((a, b) => b.v - a.v), names = all.filter(x => x.k !== NONE).map(x => x.k);
+  /* pilihan promo: belum pernah dipilih → 3 promo terbesar di periode ini */
+  const picked0 = Array.isArray(U.prPick) ? U.prPick : null;
+  const sel = (picked0 && picked0.length ? picked0.filter(k => P.has(k)) : picked0 ? names : names.slice(0, 3));
+  const opts = [...names, ...(P.has(NONE) ? [NONE] : [])].map(k => [k, k + ' · ' + fmtRpS(P.get(k).v)]);
+  const curPick = picked0 && !picked0.length ? [] : sel;
+  const perLbl = per === 'day' ? fmtDate(D) : per === 'month' ? '1–' + (+D.slice(8)) + ' ' + fmtMonth(D.slice(0, 7)) : fmtDateS(from) + ' – ' + fmtDateS(to) + ' ' + to.slice(0, 4);
+  const filt = `<div class="filters" style="margin:0">
+      <div class="seg" role="group" aria-label="Periode"><button data-prper="day" class="${per === 'day' ? 'on' : ''}">Tanggal</button><button data-prper="month" class="${per === 'month' ? 'on' : ''}">Bulan berjalan</button><button data-prper="range" class="${per === 'range' ? 'on' : ''}">Rentang</button></div>
+      ${per === 'range' ? `<label class="small muted" for="prFrom">Dari</label><input type="date" id="prFrom" class="inp" value="${from}" max="${maxD}"><label class="small muted" for="prTo">s/d</label><input type="date" id="prTo" class="inp" value="${to}" max="${maxD}">` : `<label class="small muted" for="prDate">${per === 'day' ? 'Tanggal' : 'Sampai tanggal'}</label><input type="date" id="prDate" class="inp" value="${D}" max="${maxD}">`}
+      ${msel('prPick', 'Promo', opts, curPick)}
+      ${stSel('prStore', stBase())}</div>`;
+  if (!all.length) return { html: filt + '<div class="empty-state"><h2>Tidak ada penjualan di periode ini</h2></div>' };
+  if (!sel.length) return { html: filt + '<div class="empty-state"><h2>Pilih promo dulu</h2><p class="muted">Buka pilihan "Promo" lalu centang satu atau beberapa promo.</p></div>' };
+  const TT = tot.trx.size;
+  const prow = x => ({ k: x.k, none: x.k === NONE, v: x.v, sh: tot.v ? x.v / tot.v : null, trx: x.trx.size, pen: TT ? x.trx.size / TT : null, bs: x.trx.size ? x.v / x.trx.size : null, upt: x.trx.size ? x.q / x.trx.size : null, q: x.q, disc: x.disc, roi: x.disc ? x.v / x.disc : null, days: x.days.size, ns: x.st.size, pd: x.days.size ? x.v / x.days.size : 0 });
+  const rows = sel.map(k => prow(P.get(k)));
+  /* gabungan promo terpilih */
+  const selSet = new Set(sel), G = { v: 0, q: 0, disc: 0, trx: new Set() };
+  const byS = new Map();
+  const one = U.prOne && selSet.has(U.prOne) ? U.prOne : '';
+  for (const l of L) { const k = l.pn || NONE; if (!selSet.has(k)) continue; const v = VAL(l);
+    G.v += v; if (!isPB(l.sku)) G.q += l.q; G.disc += (l.disc || l.pv || 0); if (l.q > 0) G.trx.add(l.s + l.d + l.o);
+    if (one && k !== one) continue;
+    const x = byS.get(l.s) || byS.set(l.s, { v: 0, q: 0, disc: 0, trx: new Set() }).get(l.s); x.v += v; if (!isPB(l.sku)) x.q += l.q; x.disc += (l.disc || l.pv || 0); if (l.q > 0) x.trx.add(l.s + l.d + l.o); }
+  const srows = [...byS.entries()].map(([c, x]) => { const t = stT.get(c) || { v: 0, trx: new Set() }, n = x.trx.size; return { c, name: sName(c), v: x.v, tv: t.v, sh: t.v ? x.v / t.v : null, trx: n, ttrx: t.trx.size, pen: t.trx.size ? n / t.trx.size : null, bs: n ? x.v / n : null, upt: n ? x.q / n : null, q: x.q, disc: x.disc }; });
+  const best = (k, dir) => rows.filter(r => r[k] != null).sort((a, b) => dir * (b[k] - a[k]))[0];
+  const bSales = best('v', 1), bBs = best('bs', 1), bUpt = best('upt', 1), bRoi = best('roi', 1);
+  const mark = (r, b) => b && r.k === b.k && rows.length > 1 ? ' <span class="pc-best" title="tertinggi di antara promo terpilih">★</span>' : '';
+  const sp = v => v == null ? '–' : fmtX(v, 2);
+  const G1 = G.trx.size;
+  const html = `${filt}
+    <div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+      <div class="pt-tile" style="background:#0B1B4A"><span>Sales promo terpilih</span><b>${fmtRpS(G.v)}</b><small>${fmtPct(tot.v ? G.v / tot.v : null, 1)} dari total sales ${fmtRpS(tot.v)}</small></div>
+      <div class="pt-tile"><span>Transaksi</span><b>${fmtN(G1)}</b><small>${fmtPct(TT ? G1 / TT : null, 1)} dari ${fmtN(TT)} transaksi</small></div>
+      <div class="pt-tile"><span>Basket size</span><b>${G1 ? fmtRpS(G.v / G1) : '–'}</b><small>semua transaksi: ${TT ? fmtRpS(tot.v / TT) : '–'}</small></div>
+      <div class="pt-tile"><span>UPT</span><b>${G1 ? fmtX(G.q / G1, 2) : '–'}</b><small>qty promo ÷ transaksi promo</small></div>
+      <div class="pt-tile"><span>Qty terjual</span><b>${fmtN(G.q)} pcs</b><small>diskon ${fmtRpS(G.disc)}</small></div></div>
+    <section class="card"><div class="card-h"><h3>Perbandingan efektivitas promo</h3><p class="small muted">${esc(perLbl)} · ${fmtN(rows.length)} promo · ★ = tertinggi</p></div>
+      <div class="gw-legend small"><span class="gw-c5">Sales & kontribusi</span><span class="gw-c1">Transaksi</span><span class="gw-c2">Basket size</span><span class="gw-c3">UPT</span><span class="gw-c4">Qty</span><span class="gw-c6">Diskon</span></div>
+      <div class="gw-colt pr-cmp">${tbl('prCmp', { rows, sort: { k: 'v', dir: 'desc' }, limit: 60, cols: [
+        { k: 'k', label: 'Promo', h: r => `<span class="nm" style="${r.none ? 'color:var(--muted)' : ''}">${esc(r.k)}</span><span class="sub">${r.ns} toko · ${r.days} hari jalan</span>` },
+        { k: 'v', label: 'Sales', r: 1, cls: 'gw-c5 gw-s', h: r => fmtRpS(r.v) + mark(r, bSales) }, { k: 'sh', label: '% kontribusi', r: 1, cls: 'gw-c5', h: r => `<b>${fmtPct(r.sh, 2)}</b>` }, { k: 'pd', label: 'Sales / hari', r: 1, cls: 'gw-c5', h: r => fmtRpS(r.pd) },
+        { k: 'trx', label: 'Transaksi', r: 1, cls: 'gw-c1 gw-s', h: r => fmtN(r.trx) }, { k: 'pen', label: '% transaksi', r: 1, cls: 'gw-c1', h: r => fmtPct(r.pen, 1) },
+        { k: 'bs', label: 'Basket size', r: 1, cls: 'gw-c2 gw-s', h: r => (r.bs == null ? '–' : fmtRpS(r.bs)) + mark(r, bBs) },
+        { k: 'upt', label: 'UPT', r: 1, cls: 'gw-c3 gw-s', h: r => sp(r.upt) + mark(r, bUpt) },
+        { k: 'q', label: 'Qty', r: 1, cls: 'gw-c4 gw-s', h: r => fmtN(r.q) },
+        { k: 'disc', label: 'Diskon', r: 1, cls: 'gw-c6 gw-s', h: r => r.disc ? fmtRpS(r.disc) : '–' }, { k: 'roi', label: 'Sales per Rp1 diskon', r: 1, cls: 'gw-c6', h: r => (r.roi == null ? '–' : 'Rp ' + fmtX(r.roi, 1)) + mark(r, bRoi) }] })}</div>
+      ${rows.length > 1 ? `<div class="chart-box" style="height:${Math.max(160, rows.length * 30 + 50)}px;margin-top:12px"><canvas id="cPrCmp"></canvas></div>` : ''}
+      <p class="small muted" style="margin:8px 0 0">Transaksi = nota yang berisi barang dengan promo itu. Basket size & UPT dihitung dari sales/qty promo itu saja ÷ transaksinya. % transaksi = porsi nota yang memakai promo itu. Sales per Rp1 diskon = sales ÷ total diskon promo (makin besar makin efisien).</p></section>
+    ${per !== 'day' && rows.length ? `<section class="card"><div class="card-h"><h3>Sales harian promo terpilih</h3><p class="small muted">${esc(perLbl)}</p></div><div class="chart-box" style="height:260px"><canvas id="cPrDay"></canvas></div></section>` : ''}
+    <section class="card"><div class="card-h" style="flex-wrap:wrap;gap:8px"><div><h3>Per toko</h3><p class="small muted">${one ? esc(one) : 'gabungan ' + fmtN(sel.length) + ' promo terpilih'} · % kontribusi terhadap total sales toko ${esc(perLbl)}</p></div>
+      ${sel.length > 1 ? `<select id="prOne" class="inp" style="margin-left:auto;max-width:420px"><option value="">Gabungan promo terpilih</option>${sel.map(k => `<option value="${esc(k)}" ${one === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>` : ''}</div>
+      <div class="gw-legend small"><span class="gw-c5">Sales & kontribusi</span><span class="gw-c1">Transaksi</span><span class="gw-c2">Basket size</span><span class="gw-c3">UPT</span><span class="gw-c4">Qty</span></div>
+      <div class="gw-colt">${tbl('prCmpS', { rows: srows, sort: { k: 'v', dir: 'desc' }, limit: 40, empty: 'Belum ada penjualan promo ini.', cols: [
+        { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
+        { k: 'v', label: 'Sales promo', r: 1, cls: 'gw-c5 gw-s', h: r => fmtRpS(r.v) }, { k: 'tv', label: 'Sales toko', r: 1, cls: 'gw-c5', h: r => fmtRpS(r.tv) }, { k: 'sh', label: '% kontribusi', r: 1, cls: 'gw-c5', h: r => `<b>${fmtPct(r.sh, 1)}</b>` },
+        { k: 'trx', label: 'Transaksi', r: 1, cls: 'gw-c1 gw-s', h: r => fmtN(r.trx) }, { k: 'pen', label: '% transaksi', r: 1, cls: 'gw-c1', h: r => fmtPct(r.pen, 1) + `<span class="sub">dari ${fmtN(r.ttrx)}</span>` },
+        { k: 'bs', label: 'Basket size', r: 1, cls: 'gw-c2 gw-s', h: r => r.bs == null ? '–' : fmtRpS(r.bs) },
+        { k: 'upt', label: 'UPT', r: 1, cls: 'gw-c3 gw-s', h: r => sp(r.upt) },
+        { k: 'q', label: 'Qty', r: 1, cls: 'gw-c4 gw-s', h: r => fmtN(r.q) }] })}</div></section>`;
+  const post = () => {
+    if (typeof Chart === 'undefined') return;
+    const ink = css('--muted'), PAL = ['#0F3192', '#F26B21', '#13806F', '#8E44AD', '#C0392B', '#D4A017', '#2E86C1', '#6D4C41', '#17A589', '#7F8C8D'];
+    const cut = t => t.length > 44 ? t.slice(0, 42) + '…' : t;
+    if ($('#cPrCmp')) { const R = rows.slice().sort((a, b) => b.v - a.v);
+      App.charts.push(new Chart($('#cPrCmp'), { type: 'bar', data: { labels: R.map(r => cut(r.k)), datasets: [{ label: '% kontribusi', data: R.map(r => +((r.sh || 0) * 100).toFixed(2)), backgroundColor: R.map((r, i) => PAL[sel.indexOf(r.k) % PAL.length]), borderRadius: 3 }] },
+        options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => fmtX(c.parsed.x, 2) + '% · ' + fmtRpS(R[c.dataIndex].v) } } }, scales: { x: { ticks: { color: ink, callback: v => v + '%' }, grid: { color: css('--line') } }, y: { ticks: { color: ink, font: { size: 11 } }, grid: { display: false } } } } })); }
+    if ($('#cPrDay')) { const days = []; for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+      const M = new Map(sel.map(k => [k, new Map()])); for (const l of L) { const k = l.pn || NONE; const m = M.get(k); if (m) m.set(l.d, (m.get(l.d) || 0) + VAL(l)); }
+      App.charts.push(new Chart($('#cPrDay'), { type: 'line', data: { labels: days.map(d => +d.slice(8) + (from.slice(0, 7) !== to.slice(0, 7) ? '/' + +d.slice(5, 7) : '')), datasets: sel.slice(0, 10).map((k, i) => ({ label: cut(k), data: days.map(d => M.get(k).get(d) || 0), borderColor: PAL[i % PAL.length], backgroundColor: PAL[i % PAL.length], tension: .25, pointRadius: 2, borderWidth: 2 })) },
+        options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmtRpS(c.parsed.y) } } }, scales: { x: { ticks: { color: ink }, grid: { display: false } }, y: { ticks: { color: ink, callback: v => fmtRpS(v) }, grid: { color: css('--line') } } } } })); }
+  };
+  return { html, post };
+}
 function pagePromo(view) {
   const U = App.ui, maxD = App.lastDate, codes = activeStores();
   const D = U.prDate && U.prDate <= maxD ? U.prDate : maxD; U.prDate = D;
   const st = U.prStore && codes.includes(U.prStore) ? U.prStore : '';
   const from = D.slice(0, 7) + '-01';
   if (!App.loaded.has(D.slice(0, 7)) && App.index.sales[D.slice(0, 7)]) { view.innerHTML = '<div class="loading"><span class="spin"></span>Mengambil data…</div>'; ensureMonths(D, D).then(render, loadFail); return; }
+  const tabs = `<div class="seg pr-tabs" role="tablist" aria-label="Tampilan"><button data-prtab="sum" class="${U.prTab !== 'cmp' ? 'on' : ''}">Ringkasan kontribusi</button><button data-prtab="cmp" class="${U.prTab === 'cmp' ? 'on' : ''}">Bandingkan promo</button></div>`;
+  if (U.prTab === 'cmp') { setHead('Kontribusi Promo · Bandingkan promo' + (st ? ' · ' + sName(st) : ''), 'Pilih promo & periode untuk membandingkan efektivitasnya · ' + VLL().toLowerCase()); const C = promoCmp(U, maxD, st); view.innerHTML = `<div class="stack">${tabs}${C.html}</div>`; if (C.post) C.post(); return; }
   setHead('Kontribusi Promo' + (st ? ' · ' + sName(st) : ''), 'Harian ' + fmtDate(D) + ' · kumulatif 1–' + (+D.slice(8)) + ' ' + fmtMonth(D.slice(0, 7)) + ' · ' + VLL().toLowerCase());
   const lines = linesIn(from, D, st || null);
   const P = new Map(); const tot = { d: 0, c: 0 };
@@ -3213,7 +3318,7 @@ function pagePromo(view) {
   /* per toko */
   const SP = new Map(); for (const l of linesIn(from, D)) { if (st && l.s !== st) continue; const x = SP.get(l.s) || { v: 0, pv: 0, top: new Map() }; const v = VAL(l); x.v += v; if (l.pn) { x.pv += v; x.top.set(l.pn, (x.top.get(l.pn) || 0) + v); } SP.set(l.s, x); }
   const srows = [...SP.entries()].map(([c, x]) => { let tk = '', tv = 0; for (const [k, v] of x.top) if (v > tv) { tv = v; tk = k; } return { c, name: sName(c), v: x.v, pv: x.pv, share: x.v ? x.pv / x.v : null, top: tk, topShare: x.v ? tv / x.v : null }; });
-  view.innerHTML = `<div class="stack">
+  view.innerHTML = `<div class="stack">${tabs}
     <div class="filters" style="margin:0"><label class="small muted" for="prDate">Tanggal</label><input type="date" id="prDate" class="inp" value="${D}" max="${maxD}">
       ${stSel('prStore', stBase())}</div>
     ${legacy ? '<div class="note">Sebagian data bulan ini diupload sebelum nama promo ikut disimpan. Upload ulang Item DSR bulan ini agar kontribusi promo lengkap.</div>' : ''}
@@ -8365,6 +8470,8 @@ document.addEventListener('click', async e => {
   const bcs = t.closest('[data-bcs]'); if (bcs) { const k = bcs.dataset.bcs, s0 = App.ui.bcSort || { k: 'tot', dir: 'asc' }; App.ui.bcSort = s0.k === k ? { k, dir: s0.dir === 'asc' ? 'desc' : 'asc' } : { k, dir: k === 'name' ? 'asc' : 'asc' }; render(); return; }
   if (t.id === 'shotBtn') { shotOn(); return; }
   const prm = t.closest('[data-prm]'); if (prm) { App.ui.prMode = prm.dataset.prm; render(); return; }
+  const prtab = t.closest('[data-prtab]'); if (prtab) { App.ui.prTab = prtab.dataset.prtab; render(); return; }
+  const prper = t.closest('[data-prper]'); if (prper) { App.ui.prPer = prper.dataset.prper; render(); return; }
   if (t.id === 'chatCopy') { const tx = ($('#chatPre') || {}).textContent || ''; navigator.clipboard.writeText(tx).then(() => toast('Teks laporan tersalin — tempel di WA')).catch(() => prompt('Salin teks:', tx)); return; }
   if (t.id === 'usRef') { renderUsers(); return; }
   if (t.id === 'chatSaveG') { saveSettings({ chatGreet: (($('#chatGreet') || {}).value || '').trim(), chatTpl: (($('#chatTpl') || {}).value || '').replace(/\s+$/, '') }, 'Template chat disimpan'); return; }
@@ -8578,6 +8685,8 @@ document.addEventListener('change', async e => {
   if (t.id === 'eaDate') { if (t.value) { App.ui.eaDate = t.value; render(); } return; }
   if (t.id === 'omM') { App.ui.omM = t.value; render(); return; }
   if (t.id === 'prDate') { if (t.value) { App.ui.prDate = t.value; render(); } return; }
+  if (t.id === 'prFrom' || t.id === 'prTo') { if (t.value) { App.ui[t.id] = t.value; render(); } return; }
+  if (t.id === 'prOne') { App.ui.prOne = t.value; render(); return; }
   if (t.id === 'stSel') { App.ui.store = t.value; App.ui.more = {}; render(); return; }
   if (t.id === 'pc3') { App.ui.prodC3 = t.value; render(); return; }
   if (t.id === 'hst') { App.ui.stStore = t.value; App.ui.more = {}; render(); return; }

@@ -7668,9 +7668,18 @@ async function phSync(say, invItems, all) {
   for (const m of need) { i++; say(`Rekap penjualan ${fmtMonth(m)} untuk kesehatan barang (${i}/${need.length})…`); const d = await phMonthAgg(m); await withRetry(() => apiPost({ a: 'phm', m, ver: verOf(App.index.sales[m]), d })); }
   if (!App.stockLoaded) { try { await loadStock(); } catch (e) { } }
   App.ph = null; const PH = await phLoad(true), R = phCalc(PH, Object.keys(App.stock || {})), rows = {}; let date = '';
-  let SR = null; try { const r0 = ssrRange(SSRP()); await ensureMonths(r0.from, r0.to); App.cache = {}; SR = ssrCalc(Object.keys(App.stock || {}), true).per; } catch (e) { }
-  for (const c in R.per) { const X = R.per[c]; rows[c] = [X.n, X.ok, X.cnt.SL, X.cnt.L, X.cnt.CL, X.cnt.SW, X.cnt.DS]; if (SR && SR[c]) rows[c].push(Math.round(SR[c].sv), Math.round(SR[c].sl)); if (X.D > date) date = X.D; }
-  if (date && Object.keys(rows).length) { say('Menyimpan ringkasan harian kesehatan barang…'); await withRetry(() => apiPost({ a: 'phhist', date, rows })); }
+  for (const c in R.per) { const X = R.per[c]; if (X.D > date) date = X.D; }
+  /* rekap KPI cut-off akhir bulan: satu catatan per bulan (bulan tanggal stok), ditimpa setiap upload di bulan itu, jadi yang tersisa = stok terakhir di bulan tsb.
+     SSR memakai sales bulan itu (bulan berjalan diproyeksikan sebulan penuh) */
+  const mk = date.slice(0, 7), old = (PH.hist || {})[mk];
+  if (mk && !(old && old._d && old._d > date)) {
+    let SR = null; try { const L = App.lastDate || date, end = L.slice(0, 7) === mk ? L : mk + '-' + pad(dim(mk)); await ensureMonths(mk + '-01', end); App.cache = {};
+      SR = ssrCalc(Object.keys(App.stock || {}), true, { from: mk + '-01', to: end, mult: end.slice(0, 7) === mk ? dim(mk) / Math.max(1, +end.slice(8)) : 1 }).per; } catch (e) { }
+    for (const c in R.per) { const X = R.per[c]; rows[c] = [X.n, X.ok, X.cnt.SL, X.cnt.L, X.cnt.CL, X.cnt.SW, X.cnt.DS]; if (SR && SR[c]) rows[c].push(Math.round(SR[c].sv), Math.round(SR[c].sl)); }
+    rows._d = date;
+    if (Object.keys(rows).length > 1) { say('Menyimpan rekap KPI ' + fmtMonth(mk) + ' (cut-off akhir bulan)…'); await withRetry(() => apiPost({ a: 'phhist', date, rows })); }
+    App.ssrH = undefined;
+  }
   App.ph = null; App.phCalc = null;
 }
 /* file Product Performance HO (±17 MB, ratusan ribu baris): dibaca bertahap langsung dari zip, hanya toko area yang disimpan */
@@ -7739,7 +7748,7 @@ function pageHealth(view) {
   if (PH.err) { view.innerHTML = `<div class="empty-state"><h2>Data kesehatan barang belum bisa dimuat</h2><p class="muted">${esc(PH.err)}</p><p class="small muted">Pastikan Code.gs versi 40 sudah dideploy.</p></div>`; return; }
   const U = App.ui, codes = Object.keys(App.stock).filter(c => typeOk(c));
   const adminBtn = App.admin ? `<button class="btn sm pri" id="phSync">${PH.built.length ? 'Perbarui sekarang' : 'Bangun data (sekali, ±1–3 menit)'}</button>` : '';
-  if (!PH.built.length) { view.innerHTML = `<div class="stack">${phParamCard(P, PH)}<div class="empty-state"><h2>Data kesehatan barang belum dibangun</h2><p class="muted">${App.admin ? 'Klik tombol di bawah sekali. Rekap penjualan dari semua Item DSR (' + esc(fmtMonth(PH.months[0] || '')) + ' – sekarang) akan disusun dan disimpan. Setelah itu otomatis diperbarui setiap upload Item DSR / Export by Bin.' : 'Admin belum membangun data kesehatan barang.'}</p>${adminBtn}<p class="small muted" id="phMsg"></p></div></div>`; return; }
+  if (!PH.built.length) { view.innerHTML = `<div class="stack"><div class="empty-state"><h2>Data kesehatan barang belum dibangun</h2><p class="muted">${App.admin ? 'Klik tombol di bawah sekali. Rekap penjualan dari semua Item DSR (' + esc(fmtMonth(PH.months[0] || '')) + ' – sekarang) akan disusun dan disimpan. Setelah itu otomatis diperbarui setiap upload Item DSR / Export by Bin.' : 'Admin belum membangun data kesehatan barang.'}</p>${adminBtn}<p class="small muted" id="phMsg"></p></div></div>`; return; }
   const R = phCalc(PH, codes), per = codes.map(c => R.per[c]).filter(Boolean);
   const T = { n: 0, ok: 0, cnt: { SL: 0, L: 0, CL: 0, SW: 0, DS: 0 }, v: 0, badV: 0, unk: 0 };
   for (const X of per) { T.n += X.n; T.ok += X.ok; T.v += X.v; T.badV += X.badV; T.unk += X.unk; for (const k in X.cnt) T.cnt[k] += X.cnt[k]; }
@@ -7763,7 +7772,10 @@ function pageHealth(view) {
   /* detail */
   const fs = ['bad', 'SW', 'DS', 'unk', 'all'].includes(U.phF) ? U.phF : 'bad', fst = codes.includes(U.phS) ? U.phS : '';
   const drows = R.rows.filter(r => inCodes.has(r.c) && (!fst || r.c === fst) && (fs === 'all' || (fs === 'bad' ? !r.ok : fs === 'unk' ? r.unk : r.cat === fs))).map(r => { const it = mItem(r.k), inf = artInfo(artOf(r.sku)); return { ...r, name: (it && it.n) || inf.name || r.k, l3: (it && it.l3) || inf.c3 || '' }; });
-  const hist = Object.keys(PH.hist || {}).sort().slice(-60);
+  const hist = Object.keys(PH.hist || {}).filter(k => k.length === 7).sort().slice(-12);
+  const hTg = (m, c) => (((TG.st || {})[c] || {})[m]) || P.tgt / 100, hAct = (m, cs) => { let n = 0, ok = 0; for (const c of cs) { const x = (PH.hist[m] || {})[c]; if (x && x.length >= 2) { n += x[0]; ok += x[1]; } } return n ? ok / n : null; };
+  const hBrT = m => (allSel && (TG.br || {})[m]) || (() => { let a = 0, n = 0; for (const c of codes) { const x = (PH.hist[m] || {})[c]; if (x) { a += hTg(m, c) * x[0]; n += x[0]; } } return n ? a / n : P.tgt / 100; })();
+  const hLbl = m => MONL[+m.slice(5) - 1].slice(0, 3) + ' ' + m.slice(2, 4) + (m === todayISO().slice(0, 7) ? '*' : '');
   view.innerHTML = `<div class="stack ph">
     <div class="filters" style="margin:0">${stSel('phStore', stBase())}<span class="small muted">stok per ${esc(fmtDate(D))} · penjualan ${esc(fmtMonth(PH.built[0]))} – ${esc(fmtDateS(App.lastDate || D))}</span>${PH.stale.length ? `<span class="small" style="color:#C2410C">⚠ rekap ${PH.stale.length} bulan belum diperbarui${App.admin ? '' : ' (menunggu admin)'}</span>` : ''}${App.admin && PH.stale.length ? adminBtn : ''}<span class="small muted" id="phMsg"></span></div>
     <div class="pt-tiles ph-tiles">
@@ -7788,8 +7800,12 @@ function pageHealth(view) {
       <section class="card"><div class="card-h"><h3>Per kategori (MC Lv3)</h3></div>${tbl('phMc', { rows: mrows, sort: { k: 'pct', dir: 'asc' }, limit: 12, cols: [
         { k: 'k', label: 'MC Lv3', h: r => `<b>${esc(r.k)}</b>` }, { k: 'n', label: 'SKU', r: 1, h: r => fmtN(r.n) }, { k: 'pct', label: '% Sehat', r: 1, h: r => `<b style="color:${colP(r.pct)}">${fmtPct(r.pct, 1)}</b>` },
         { k: 'SW', label: 'Slow', r: 1, h: r => fmtN(r.SW) }, { k: 'DS', label: 'Dead', r: 1, h: r => fmtN(r.DS) }] })}</section>
-      <section class="card"><div class="card-h"><h3>Tren % barang sehat</h3><span class="small muted">${hist.length ? 'per tanggal stok' : 'mulai tercatat setelah upload berikutnya'}</span></div>${hist.length > 1 ? '<div class="chart-box" style="height:240px"><canvas id="phTr"></canvas></div>' : `<p class="small muted">${hist.length ? 'Baru ada 1 tanggal (' + esc(fmtDate(hist[0])) + '). Grafik muncul setelah ada 2 tanggal atau lebih.' : 'Belum ada riwayat.'}</p>`}</section>
+      <section class="card"><div class="card-h"><h3>Tren % barang sehat (cut-off akhir bulan)</h3><span class="small muted">angka KPI = stok terakhir di tiap bulan · * bulan berjalan</span></div>${hist.length ? '<div class="chart-box" style="height:240px"><canvas id="phTr"></canvas></div>' : '<p class="small muted">Belum ada catatan. Tercatat otomatis setiap upload Item DSR / Export by Bin; yang disimpan hanya angka terakhir di tiap bulan.</p>'}</section>
     </div>
+    ${hist.length ? `<section class="card"><div class="card-h"><h3>Rekap KPI per toko (cut-off akhir bulan)</h3><span class="small muted">BS Actual · warna = %Ach vs target bulan itu · * bulan berjalan</span></div>
+      ${tbl('phKpi', { rows: codes.map(c => ({ c, name: sName(c), ...Object.fromEntries(hist.map(m => { const x = (PH.hist[m] || {})[c]; return ['m' + m, x && x[0] ? x[1] / x[0] : null]; })) })), sort: { k: 'name', dir: 'asc' }, limit: 40, cols: [
+        { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span>` },
+        ...hist.map(m => ({ k: 'm' + m, label: hLbl(m), r: 1, h: r => { const v = r['m' + m]; if (v == null) return '<span class="muted">–</span>'; const a = v / hTg(m, r.c); return `<b style="color:${colA(a)}">${fmtPct(v, 1)}</b><span class="sub">ach ${fmtPct(a, 0)}</span>`; } }))] })}</section>` : ''}
     <section class="card" id="phDet"><div class="card-h" style="flex-wrap:wrap;gap:8px"><div><h3>Daftar artikel</h3><p class="small muted">${fmtN(drows.length)} SKU</p></div>
       <div class="filters" style="margin:0 0 0 auto"><select id="phS" class="inp"><option value="">Semua toko</option>${codes.map(c => `<option value="${esc(c)}" ${fst === c ? 'selected' : ''}>${esc(sName(c))}</option>`).join('')}</select>
       <div class="seg">${[['bad', 'Tidak sehat'], ['SW', 'Slow'], ['DS', 'Dead Stock'], ['unk', 'PLC belum pasti'], ['all', 'Semua']].map(([k, t]) => `<button data-phf="${k}" class="${fs === k ? 'on' : ''}">${t}</button>`).join('')}</div></div></div>
@@ -7800,29 +7816,33 @@ function pageHealth(view) {
         { k: 'plc', label: 'PLC', r: 1, h: r => r.old && !r.entry ? `> ${P.plc} bln` : fmtX(r.plc, 1) + ' bln' },
         { k: 'st', label: 'Sell-through', r: 1, h: r => fmtPct(r.st, 0) }, { k: 'sold', label: 'Terjual', r: 1, h: r => fmtN(r.sold) }, { k: 'q', label: 'Stok', r: 1, h: r => fmtN(r.q) },
         { k: 'v', label: 'Nilai stok', r: 1, h: r => fmtRpS(r.v) }, { k: 'last', label: 'Terakhir terjual', r: 1, h: r => r.last ? fmtDateS(r.last) + ' ' + r.last.slice(2, 4) : '<span class="muted">belum pernah</span>' }] })}</section>
-    ${phParamCard(P, PH)}
+    <section class="card ph-rule"><div class="card-h"><h3>Logic perhitungan</h3><span class="small muted">${App.admin ? 'ubah di Pengaturan' : 'diatur admin'}</span></div>${phRuleTable(P)}
+      <p class="small muted" style="margin:8px 0 0">Sehat = ${P.ok.map(k => PH_NM[k]).join(', ')} · basis jumlah SKU (artikel-warna)${P.eiger ? ' · hanya brand EIGER' : ''} · PLC = bulan sejak masuk toko · sell-through = terjual sejak masuk ÷ (terjual + stok).${App.admin ? ' <button class="btn sm" id="phSync">Perbarui sekarang</button> <button class="btn sm" id="phRebuild">Hitung ulang semua bulan</button>' : ''}</p></section>
   </div>`;
   const cv = $('#phTr');
-  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(d => { let n = 0, ok = 0; for (const c of codes) { const x = (PH.hist[d] || {})[c]; if (x) { n += x[0]; ok += x[1]; } } return n ? +(ok / n * 100).toFixed(1) : null; });
-    App.charts.push(new Chart(cv, { type: 'line', data: { labels: hist.map(d => fmtDateS(d)), datasets: [{ label: '% sehat', data: pts, borderColor: '#13806F', backgroundColor: '#13806F', tension: .25, pointRadius: 2, borderWidth: 2 }, { label: 'Target', data: hist.map(d => +(((allSel && (TG.br || {})[d.slice(0, 7)]) || (T.n ? per.reduce((a, X) => a + ((((TG.st || {})[X.c] || {})[d.slice(0, 7)]) || P.tgt / 100) * X.n, 0) / T.n : P.tgt / 100)) * 100).toFixed(1)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.5 }] },
-      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmtX(c.parsed.y, 1) + '%' } } }, scales: { y: { ticks: { callback: v => v + '%' } }, x: { grid: { display: false } } } } })); }
+  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(m => { const v = hAct(m, codes); return v == null ? null : +(v * 100).toFixed(1); });
+    App.charts.push(new Chart(cv, { data: { labels: hist.map(hLbl), datasets: [{ type: 'bar', label: 'BS Actual', data: pts, backgroundColor: hist.map((m, i) => pts[i] != null && pts[i] >= hBrT(m) * 100 ? '#13806F' : '#F26B21'), borderRadius: 4, order: 2 }, { type: 'line', label: 'Target', data: hist.map(m => +(hBrT(m) * 100).toFixed(1)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 3, borderWidth: 1.5, order: 1 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmtX(c.parsed.y, 1) + '%' } } }, scales: { y: { suggestedMin: 60, ticks: { callback: v => v + '%' } }, x: { grid: { display: false } } } } })); }
+}
+function phRuleTable(P) {
+  const rule = [[`≤ ${P.plc} bln`, `≥ ${P.l}%`, 'SL'], [`≤ ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'L'], [`≤ ${P.plc} bln`, `≤ ${P.cl}%`, 'CL'], [`> ${P.plc} bln`, `≥ ${P.sl}%`, 'SL'], [`> ${P.plc} bln`, `≥ ${P.l}% & < ${P.sl}%`, 'L'], [`> ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'CL'], [`> ${P.plc} bln`, `≤ ${P.cl}%`, 'SW'], [`> ${P.plc} bln`, `tidak terjual ${P.dead} bulan terakhir`, 'DS']];
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>PLC</th><th>Sell-through</th><th>Performance</th></tr></thead><tbody>${rule.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${phBadge(r[2])}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function phParamCard(P, PH) {
   const A = App.admin, inp = (id, v, lbl, sfx) => `<label class="ph-in"><span>${lbl}</span>${A ? `<input type="number" class="inp" id="${id}" value="${esc(v)}" min="0" max="100" step="1">` : `<b>${esc(v)}${sfx || ''}</b>`}</label>`;
-  const rule = [[`≤ ${P.plc} bln`, `≥ ${P.l}%`, 'SL'], [`≤ ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'L'], [`≤ ${P.plc} bln`, `≤ ${P.cl}%`, 'CL'], [`> ${P.plc} bln`, `≥ ${P.sl}%`, 'SL'], [`> ${P.plc} bln`, `≥ ${P.l}% & < ${P.sl}%`, 'L'], [`> ${P.plc} bln`, `> ${P.cl}% & < ${P.l}%`, 'CL'], [`> ${P.plc} bln`, `≤ ${P.cl}%`, 'SW'], [`> ${P.plc} bln`, `tidak terjual ${P.dead} bulan terakhir`, 'DS']];
   const ho = PH && PH.ho;
-  return `<section class="card ph-param"><div class="card-h"><h3>⚙️ Parameter performance</h3><span class="small muted">${A ? 'bisa diubah admin · berlaku langsung untuk semua pengguna' : 'diatur admin'}</span></div>
+  return `<section class="card ph-param"><div class="card-h"><h3>🩺 Parameter Kesehatan Barang (BS)</h3><span class="small muted">menu Kesehatan Barang · berlaku langsung untuk semua pengguna</span></div>
     <div class="ph-pgrid">
       <div><p class="small muted" style="margin:0 0 8px">Kategori dari PLC (bulan sejak masuk toko) dan sell-through sejak masuk.</p>
         <div class="ph-inputs">${inp('phPlc', P.plc, 'Batas PLC produk baru (bulan)', ' bln')}${inp('phSl', P.sl, 'Sangat Laku, ST ≥ (%)', '%')}${inp('phL', P.l, 'Laku, ST ≥ (%)', '%')}${inp('phCl', P.cl, 'Slow / Cukup Laku, ST ≤ (%)', '%')}${inp('phDead', P.dead, 'Dead Stock: tidak terjual (bulan)', ' bln')}${inp('phTgt', P.tgt, 'Target default (toko tanpa target di file)', '%')}</div>
         <div class="ph-chk">${A ? `<span class="small"><b>Dihitung sehat:</b></span>${PH_CAT.map(([k, nm]) => `<label><input type="checkbox" data-phok="${k}" ${P.ok.includes(k) ? 'checked' : ''}> ${nm}</label>`).join('')}<label><input type="checkbox" id="phEiger" ${P.eiger ? 'checked' : ''}> Hanya brand EIGER</label>` : `<span class="small">Dihitung sehat: <b>${P.ok.map(k => PH_NM[k]).join(', ')}</b>${P.eiger ? ' · hanya brand EIGER' : ''}</span>`}</div>
         ${A ? '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" id="phSave">Simpan parameter</button><button class="btn sm" id="phReset">Kembalikan default</button></div>' : ''}</div>
-      <div>${`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>PLC</th><th>Sell-through</th><th>Performance</th></tr></thead><tbody>${rule.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${phBadge(r[2])}</td></tr>`).join('')}</tbody></table></div>`}</div>
+      <div>${phRuleTable(P)}</div>
     </div>
     <details class="small" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Cara hitung & sumber data</summary>
       <ul class="ph-ul">
         <li><b>SKU</b> = artikel-warna (mis. 910000358.BLK) yang ada stoknya di toko (Export by Bin, tanpa damage). % barang sehat = SKU sehat ÷ semua SKU.</li>
-        <li><b>Tanggal masuk</b> = paling awal dari: penjualan pertama di Item DSR (data sejak ${esc(fmtMonth((PH && PH.months[0]) || ''))}), pertama kali terlihat di stok (dicatat sejak ${esc(PH && PH.idx.seenStart ? fmtDate(PH.idx.seenStart) : 'upload stok berikutnya')}), atau ditandai barang lama dari file HO.</li>
+        <li><b>Tanggal masuk</b> = paling awal dari: penjualan pertama di Item DSR (data sejak ${esc(fmtMonth((PH && PH.months[0]) || ''))}), pertama kali terlihat di stok (dicatat sejak ${esc(PH && PH.idx && PH.idx.seenStart ? fmtDate(PH.idx.seenStart) : 'upload stok berikutnya')}), atau ditandai barang lama dari file HO.</li>
         <li><b>PLC</b> = bulan dari tanggal masuk sampai tanggal stok. <b>Sell-through</b> = terjual sejak masuk ÷ (terjual + stok sekarang).</li>
         <li><b>Dead Stock</b> hanya untuk PLC > ${P.plc} bln yang tidak terjual ${P.dead} bulan terakhir. Penjualan sebelum ${esc(fmtMonth((PH && PH.months[0]) || ''))} tidak terbaca, jadi sell-through barang yang sangat lama bisa sedikit lebih rendah.</li>
         <li><b>BS Target</b> per toko dari file Target BS bulan berjalan (toko yang tidak ada di file memakai target default). <b>%Ach</b> = BS Actual ÷ BS Target. Target branch memakai baris branch di file bila semua toko dipilih.</li>
@@ -7835,7 +7855,7 @@ function phParamCard(P, PH) {
   </section>`;
 }
 document.addEventListener('click', async e => {
-  const t = e.target; if (!t || !t.closest || App.page !== 'health') return;
+  const t = e.target; if (!t || !t.closest || (App.page !== 'health' && App.page !== 'settings')) return;
   const f = t.closest('[data-phf]'); if (f) { App.ui.phF = f.dataset.phf; render(); return; }
   if (t.id === 'phSync' || t.id === 'phRebuild') { const m = $('#phMsg') || $('#phHoMsg'); t.disabled = true;
     try { await phSync(x => { if (m) m.textContent = x; }, null, t.id === 'phRebuild'); toast('Kesehatan barang diperbarui'); } catch (er) { console.error(er); if (m) m.textContent = 'Gagal: ' + errMsg(er); t.disabled = false; return; }
@@ -7854,7 +7874,7 @@ document.addEventListener('change', e => { const t = e.target; if (!t || App.pag
 
 /* ================= SSR (Stock to Sales Ratio) =================
    SSR = nilai stok (qty × harga) ÷ sales. %Ach = (Target SSR + toleransi) ÷ SSR aktual, maks 100% (sama dengan laporan HO, toleransi 2). */
-const SSR_DEF = { basis: 'r30', tol: 2, eiger: true };
+const SSR_DEF = { basis: 'r30', tol: 2, tolB: 1, eiger: true };
 const SSRP = () => Object.assign({}, SSR_DEF, SET().ssr || {});
 const SSR_CATS = ['APPAREL', 'BAGS', 'ACCESSORIES', 'EQUIPMENT', 'FOOTWEAR', 'HEADWEAR'];
 const SSR_BASIS = { r30: 'Sales 30 hari terakhir', mtd: 'Sales bulan berjalan (diproyeksikan sebulan)', lm: 'Sales bulan lalu (penuh)' };
@@ -7864,8 +7884,8 @@ function ssrRange(P) {
   if (P.basis === 'lm') { const pm = addMonths(m, -1); return { from: pm + '-01', to: pm + '-' + pad(dim(pm)), mult: 1, label: fmtMonth(pm) }; }
   return { from: addDays(L, -29), to: L, mult: 1, label: fmtDateS(addDays(L, -29)) + ' – ' + fmtDateS(L) };
 }
-function ssrCalc(codes, all) {
-  const P = SSRP(), R = ssrRange(P), per = {}, brOk = b => !P.eiger || !b || /EIGER/i.test(b);
+function ssrCalc(codes, all, Rov) {
+  const P = SSRP(), R = Rov || ssrRange(P), per = {}, brOk = b => !P.eiger || !b || /EIGER/i.test(b);
   const cc = new Map(), catOf = sku => { let k = cc.get(sku); if (k == null) { const it = mItem(phCw(sku)); k = String((it && it.l3) || artInfo(artOf(sku)).c3 || 'LAINNYA').toUpperCase(); cc.set(sku, k); } return k; };
   for (const c of codes) { const S = App.stock[c]; if (!S || !S.items) continue; const X = per[c] = { c, D: S.date, sv: 0, sl: 0, cat: {} };
     for (const sku in S.items) { const e = S.items[sku]; if (!(e[0] > 0) || !/^\d{12}$/.test(sku) || isPB(sku) || !brOk(e.length >= 7 ? e[6] : '')) continue;
@@ -7876,7 +7896,11 @@ function ssrCalc(codes, all) {
   for (const c in per) { const X = per[c]; X.ssr = X.sl > 0 ? X.sv / X.sl : null; for (const k in X.cat) { const y = X.cat[k]; y.ssr = y.sl > 0 ? y.sv / y.sl : null; } }
   return { per, R, P };
 }
-const ssrAch = (t, a, tol) => a == null || !t ? null : Math.min(1, (t + tol) / a);
+/* status stok vs target SSR: di atas batas = overstock, di bawah batas = kurang stok */
+const ssrStat = (t, a, tol) => a == null || !t ? '' : a > t + tol ? 'Overstock' : a < t - tol ? 'Kurang stok' : 'Aman';
+const ssrStatB = s => s ? `<span class="ph-b" style="background:${s === 'Aman' ? '#15803D' : s === 'Overstock' ? '#B91C1C' : '#C2410C'}">${s}</span>` : '';
+/* %Ach SSR: dalam batas target ± toleransi = 100%; di atas batas = (target + tol) ÷ aktual; di bawah batas = aktual ÷ (target − tol) */
+const ssrAch = (t, a, tol) => { if (a == null || !t) return null; if (a > t + tol) return (t + tol) / a; if (a < t - tol && t - tol > 0) return a / (t - tol); return 1; };
 function pageSsr(view) {
   const P = SSRP(), R = ssrRange(P);
   setHead('SSR · Stock to Sales Ratio', 'Nilai stok ÷ sales per toko & kategori · makin kecil makin sehat · target dari file Target SSR HO');
@@ -7897,58 +7921,69 @@ function pageSsr(view) {
   const tot = { sv: 0, sl: 0, cat: {} }; for (const r of rows) { tot.sv += r.sv; tot.sl += r.sl; for (const k in r.cat) { const y = tot.cat[k] || (tot.cat[k] = { sv: 0, sl: 0 }); y.sv += r.cat[k].sv; y.sl += r.cat[k].sl; } }
   const ssrT = tot.sl ? tot.sv / tot.sl : null, allSel = !stPick().length && !App.ui.typeF && !scopeOn();
   const wr = rows.filter(r => r.tg && r.sl), brT = allSel && (TG.br || {})[mD] ? TG.br[mD] : (wr.length ? wr.reduce((a, r) => a + r.tg * r.sl, 0) / wr.reduce((a, r) => a + r.sl, 0) : null);
-  const achB = ssrAch(brT, ssrT, P.tol), colA = a => a == null ? '#64748B' : a >= 1 ? '#15803D' : a >= .9 ? '#CA8A04' : '#B91C1C';
-  const x2 = v => v == null ? '–' : fmtX(v, 2), colS = (v, t) => v == null || !t ? '' : v <= t ? 'color:#15803D' : v <= t + P.tol ? 'color:#CA8A04' : 'color:#B91C1C';
+  const achB = ssrAch(brT, ssrT, P.tolB), colA = a => a == null ? '#64748B' : a >= 1 ? '#15803D' : a >= .9 ? '#CA8A04' : '#B91C1C';
+  const x2 = v => v == null ? '–' : fmtX(v, 2), colS = (v, t, tl) => { if (v == null || !t) return ''; tl = tl == null ? P.tol : tl; return Math.abs(v - t) <= tl ? 'color:#15803D' : 'color:#B91C1C'; };
   const tile = (l, v, sub, bg) => `<div class="pt-tile" ${bg ? `style="background:${bg}"` : ''}><span>${l}</span><b>${v}</b><small>${sub || ''}</small></div>`;
   const catT = SSR_CATS.filter(k => tot.cat[k]);
-  const hist = Object.keys(App.ssrH || {}).sort().slice(-60).filter(d => codes.some(c => ((App.ssrH[d] || {})[c] || []).length >= 9));
+  const hist = Object.keys(App.ssrH || {}).filter(k => k.length === 7).sort().slice(-12).filter(m => codes.some(c => ((App.ssrH[m] || {})[c] || []).length >= 9));
+  const hLbl = m => MONL[+m.slice(5) - 1].slice(0, 3) + ' ' + m.slice(2, 4) + (m === todayISO().slice(0, 7) ? '*' : '');
+  const hSsr = (m, cs) => { let a = 0, b = 0; for (const c of cs) { const x = (App.ssrH[m] || {})[c]; if (x && x.length >= 9) { a += x[7]; b += x[8]; } } return b ? a / b : null; };
+  const hBr = m => (allSel && (TG.br || {})[m]) || null;
   view.innerHTML = `<div class="stack ssr">
     <div class="filters" style="margin:0">${stSel('ssrStore', stBase())}<span class="small muted">stok per ${esc(fmtDate(D))} · ${esc(SSR_BASIS[P.basis] || '')}: ${esc(R.label)}</span></div>
     <div class="pt-tiles ssr-tiles">
       ${tile('SSR Total', x2(ssrT), 'nilai stok ÷ sales', '#0B1B4A')}
-      ${tile('Target SSR · %Ach', fmtPct(achB, 1), `target ${x2(brT)} · ${esc(fmtMonth(mD))}`, colA(achB))}
+      ${tile('Target SSR · %Ach', fmtPct(achB, 1), `${ssrStat(brT, ssrT, P.tolB) || '–'} · target ${x2(brT)} ± ${fmtX(P.tolB, 1)} · ${esc(fmtMonth(mD))}`, colA(achB))}
       ${tile('Nilai stok', fmtRpS(tot.sv), fmtN(rows.length) + ' toko')}
       ${tile('Sales', fmtRpS(tot.sl), esc(SSR_BASIS[P.basis] || '').replace('Sales ', ''))}
       ${catT.map(k => tile(k, x2(tot.cat[k].sl ? tot.cat[k].sv / tot.cat[k].sl : null), 'stok ' + fmtRpS(tot.cat[k].sv), '#334155')).join('')}
     </div>
-    <section class="card"><div class="card-h"><h3>SSR per toko</h3><span class="small muted">angka hijau ≤ target · kuning ≤ target + ${fmtX(P.tol, 1)} · merah di atasnya</span></div>
+    <section class="card"><div class="card-h"><h3>SSR per toko</h3><span class="small muted">hijau = dalam target ± ${fmtX(P.tol, 1)} (Ach 100%) · merah = di luar batas</span></div>
       <div class="gw-colt">${tbl('ssrSt', { rows, sort: { k: 'ach', dir: 'asc' }, limit: 40, empty: 'Belum ada data.', cols: [
         { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
         ...catT.map((k, i) => ({ k: 'c_' + k, label: k, r: 1, cls: 'gw-c1' + (i ? '' : ' gw-s'), h: r => `<span style="${colS(r['c_' + k], r.tg)}">${x2(r['c_' + k])}</span>` })),
         { k: 'tg', label: 'Target SSR', r: 1, cls: 'gw-c2 gw-s', h: r => r.tg ? x2(r.tg) : '<span class="muted">–</span>' },
         { k: 'ssr', label: 'SSR Total', r: 1, cls: 'gw-c2', h: r => `<b style="${colS(r.ssr, r.tg)}">${x2(r.ssr)}</b>` },
         { k: 'ach', label: '% Ach', r: 1, cls: 'gw-c2', h: r => r.ach == null ? '<span class="muted small">tidak tertagih</span>' : `<b style="color:${colA(r.ach)}">${fmtPct(r.ach, 1)}</b><div class="perf-mini" style="margin-left:auto"><i style="width:${Math.round(r.ach * 100)}%;background:${colA(r.ach)}"></i></div>` },
+        { k: 'stt', label: 'Status', cls: 'gw-c2', v: r => ssrStat(r.tg, r.ssr, P.tol), h: r => ssrStatB(ssrStat(r.tg, r.ssr, P.tol)) || '<span class="muted">–</span>' },
         { k: 'sv', label: 'Nilai stok', r: 1, cls: 'gw-c4 gw-s', h: r => fmtRpS(r.sv) }, { k: 'sl', label: 'Sales', r: 1, cls: 'gw-c4', h: r => fmtRpS(r.sl) }] })}</div></section>
     <div class="perf-2">
       <section class="card"><div class="card-h"><h3>Per kategori (MC Lv3)</h3></div>${tbl('ssrMc', { rows: Object.keys(tot.cat).map(k => ({ k, sv: tot.cat[k].sv, sl: tot.cat[k].sl, ssr: tot.cat[k].sl ? tot.cat[k].sv / tot.cat[k].sl : null, sh: tot.sv ? tot.cat[k].sv / tot.sv : null })), sort: { k: 'ssr', dir: 'desc' }, limit: 12, cols: [
-        { k: 'k', label: 'MC Lv3', h: r => `<b>${esc(r.k)}</b>` }, { k: 'ssr', label: 'SSR', r: 1, h: r => `<b style="${colS(r.ssr, brT)}">${x2(r.ssr)}</b>` }, { k: 'sv', label: 'Nilai stok', r: 1, h: r => fmtRpS(r.sv) }, { k: 'sh', label: 'Porsi stok', r: 1, h: r => fmtPct(r.sh, 1) }, { k: 'sl', label: 'Sales', r: 1, h: r => fmtRpS(r.sl) }] })}</section>
-      <section class="card"><div class="card-h"><h3>Tren SSR Total</h3><span class="small muted">per tanggal stok</span></div>${hist.length > 1 ? '<div class="chart-box" style="height:240px"><canvas id="ssrTr"></canvas></div>' : `<p class="small muted">${App.ssrH == null ? 'Memuat…' : 'Riwayat mulai tercatat setiap upload Item DSR / Export by Bin. Grafik muncul setelah ada 2 tanggal.'}</p>`}</section>
+        { k: 'k', label: 'MC Lv3', h: r => `<b>${esc(r.k)}</b>` }, { k: 'ssr', label: 'SSR', r: 1, h: r => `<b style="${colS(r.ssr, brT, P.tolB)}">${x2(r.ssr)}</b>` }, { k: 'sv', label: 'Nilai stok', r: 1, h: r => fmtRpS(r.sv) }, { k: 'sh', label: 'Porsi stok', r: 1, h: r => fmtPct(r.sh, 1) }, { k: 'sl', label: 'Sales', r: 1, h: r => fmtRpS(r.sl) }] })}</section>
+      <section class="card"><div class="card-h"><h3>Tren SSR (cut-off akhir bulan)</h3><span class="small muted">angka KPI = stok terakhir di tiap bulan · * bulan berjalan</span></div>${hist.length ? '<div class="chart-box" style="height:240px"><canvas id="ssrTr"></canvas></div>' : `<p class="small muted">${App.ssrH == null ? 'Memuat…' : 'Belum ada catatan. Tercatat otomatis setiap upload Item DSR / Export by Bin; yang disimpan hanya angka terakhir di tiap bulan.'}</p>`}</section>
     </div>
-    ${ssrParamCard(P)}
+    ${hist.length ? `<section class="card"><div class="card-h"><h3>Rekap KPI SSR per toko (cut-off akhir bulan)</h3><span class="small muted">SSR Total · warna = %Ach vs target bulan itu (± ${fmtX(P.tol, 1)}) · * bulan berjalan</span></div>
+      ${tbl('ssrKpi', { rows: codes.map(c => ({ c, name: sName(c), ...Object.fromEntries(hist.map(m => ['m' + m, hSsr(m, [c])])) })), sort: { k: 'name', dir: 'asc' }, limit: 40, cols: [
+        { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span>` },
+        ...hist.map(m => ({ k: 'm' + m, label: hLbl(m), r: 1, h: r => { const v = r['m' + m]; if (v == null) return '<span class="muted">–</span>'; const t = ((TG.st || {})[r.c] || {})[m], a = ssrAch(t, v, P.tol); return `<b style="color:${colA(a)}">${x2(v)}</b><span class="sub">${a == null ? 'tanpa target' : 'ach ' + fmtPct(a, 0)}</span>`; } }))] })}</section>` : ''}
+    <section class="card"><div class="card-h"><h3>Logic perhitungan</h3><span class="small muted">${App.admin ? 'ubah di Pengaturan' : 'diatur admin'}</span></div>
+      <p class="small" style="margin:0;line-height:1.6">SSR = nilai stok ÷ ${esc((SSR_BASIS[P.basis] || '').toLowerCase())}. <b>%Ach toko</b>: dalam target ± ${fmtX(P.tol, 1)} = 100%; di atas batas = (target + ${fmtX(P.tol, 1)}) ÷ SSR; di bawah batas = SSR ÷ (target − ${fmtX(P.tol, 1)}). <b>%Ach branch</b> sama dengan toleransi ± ${fmtX(P.tolB, 1)}.</p></section>
   </div>`;
   const cv = $('#ssrTr');
-  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(d => { let a = 0, b = 0; for (const c of codes) { const x = (App.ssrH[d] || {})[c]; if (x && x.length >= 9) { a += x[7]; b += x[8]; } } return b ? +(a / b).toFixed(2) : null; });
-    App.charts.push(new Chart(cv, { type: 'line', data: { labels: hist.map(d => fmtDateS(d)), datasets: [{ label: 'SSR', data: pts, borderColor: '#7A4FB5', backgroundColor: '#7A4FB5', tension: .25, pointRadius: 2, borderWidth: 2 }, { label: 'Target', data: hist.map(d => +(((allSel && (TG.br || {})[d.slice(0, 7)]) || brT || 0)).toFixed(2)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.5 }] },
-      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } }, scales: { x: { grid: { display: false } } } } })); }
+  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(m => { const v = hSsr(m, codes); return v == null ? null : +v.toFixed(2); });
+    App.charts.push(new Chart(cv, { data: { labels: hist.map(hLbl), datasets: [{ type: 'bar', label: 'SSR', data: pts, backgroundColor: hist.map((m, i) => { const a = ssrAch(hBr(m) || brT, pts[i], P.tolB); return a == null || a >= 1 ? '#7A4FB5' : '#F26B21'; }), borderRadius: 4, order: 2 }, { type: 'line', label: 'Target', data: hist.map(m => +((hBr(m) || brT || 0)).toFixed(2)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 3, borderWidth: 1.5, order: 1 }] },
+      options: { maintainAspectRatio: false, animation: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } }, scales: { y: { beginAtZero: true }, x: { grid: { display: false } } } } })); }
 }
 function ssrParamCard(P) {
   const A = App.admin;
-  return `<section class="card ph-param"><div class="card-h"><h3>⚙️ Cara hitung SSR</h3><span class="small muted">${A ? 'bisa diubah admin' : 'diatur admin'}</span></div>
+  return `<section class="card ph-param"><div class="card-h"><h3>⚖️ Parameter SSR</h3><span class="small muted">menu SSR · berlaku langsung untuk semua pengguna</span></div>
     <div class="ph-pgrid"><div><ul class="ph-ul small">
       <li><b>SSR</b> = nilai stok ÷ sales. Nilai stok = qty stok (Export by Bin, tanpa damage & paper bag) × harga Master Artikel.</li>
       <li><b>Sales</b> = ${esc(SSR_BASIS[P.basis] || '')} dari Item DSR (${isNet() ? 'netto' : 'gross'}).</li>
-      <li><b>%Ach</b> = (Target SSR + toleransi ${fmtX(P.tol, 1)}) ÷ SSR aktual, maksimal 100% — sama dengan laporan SSR HO. Toko tanpa target/sales: "tidak tertagih".</li>
+      <li><b>%Ach</b>: SSR aktual dalam <b>Target ± ${fmtX(P.tol, 1)}</b> (toko) atau <b>± ${fmtX(P.tolB, 1)}</b> (branch) = <b>100%</b>. Di atas batas: (Target + toleransi) ÷ SSR aktual. Di bawah batas: SSR aktual ÷ (Target − toleransi). Toko tanpa target/sales: "tidak tertagih".</li>
+      <li>Contoh toko target 2,83: SSR 1,00–4,83 = 100%; SSR 6,41 → 4,83 ÷ 6,41 = 75,4%; SSR 0,60 → 0,60 ÷ 0,83 = 72,3%.</li>
       <li><b>Target SSR</b> per toko per bulan dari sheet <b>Target SSR</b> (bagian TO BE / SSR Plan), diupload di Kelola data. Target branch memakai baris branch bila semua toko dipilih.</li>
       <li>Per kategori dihitung per MC Lv3 (Apparel, Bags, Accessories, Equipment, Footwear, Headwear)${P.eiger ? '; hanya brand EIGER' : ''}.</li></ul></div>
       <div>${A ? `<div class="ph-inputs"><label class="ph-in"><span>Sales pembagi</span><select class="inp" id="ssrBasis">${Object.keys(SSR_BASIS).map(k => `<option value="${k}" ${P.basis === k ? 'selected' : ''}>${esc(SSR_BASIS[k])}</option>`).join('')}</select></label>
-        <label class="ph-in"><span>Toleransi %Ach (ditambah ke target)</span><input type="number" class="inp" id="ssrTol" value="${esc(P.tol)}" step="0.1" min="0"></label></div>
+        <label class="ph-in"><span>Toleransi toko (± dari target)</span><input type="number" class="inp" id="ssrTol" value="${esc(P.tol)}" step="0.1" min="0"></label>
+        <label class="ph-in"><span>Toleransi branch (± dari target)</span><input type="number" class="inp" id="ssrTolB" value="${esc(P.tolB)}" step="0.1" min="0"></label></div>
         <div class="ph-chk"><label><input type="checkbox" id="ssrEiger" ${P.eiger ? 'checked' : ''}> Hanya brand EIGER</label></div>
         <div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm pri" id="ssrSave">Simpan</button><button class="btn sm" id="ssrReset">Kembalikan default</button></div>` : ''}</div></div></section>`;
 }
-document.addEventListener('click', e => { const t = e.target; if (!t || App.page !== 'ssr') return;
+document.addEventListener('click', e => { const t = e.target; if (!t || (App.page !== 'ssr' && App.page !== 'settings')) return;
   if (t.id === 'ssrReset') { saveSettings({ ssr: Object.assign({}, SSR_DEF) }, 'Pengaturan SSR dikembalikan'); return; }
-  if (t.id === 'ssrSave') { const tol = Number(($('#ssrTol') || {}).value); if (!isFinite(tol) || tol < 0) { toast('Toleransi harus angka ≥ 0'); return; }
-    saveSettings({ ssr: { basis: ($('#ssrBasis') || {}).value || 'r30', tol, eiger: !!($('#ssrEiger') || {}).checked } }, 'Pengaturan SSR disimpan'); } });
+  if (t.id === 'ssrSave') { const tol = Number(($('#ssrTol') || {}).value), tolB = Number(($('#ssrTolB') || {}).value); if (![tol, tolB].every(v => isFinite(v) && v >= 0)) { toast('Toleransi harus angka ≥ 0'); return; }
+    saveSettings({ ssr: { basis: ($('#ssrBasis') || {}).value || 'r30', tol, tolB, eiger: !!($('#ssrEiger') || {}).checked } }, 'Pengaturan SSR disimpan'); } });
 function pagePerf(view) {
   { const e = perfEnd(); setHead('Ringkasan Performance', (scopeOn() ? 'Toko ' + sName(App.ui.scope) : 'Branch Jateng 01 · semua toko') + (e ? ` · periode 1–${+e.slice(8)} ${fmtMonth(e.slice(0, 7))}${App.period.mode === 'range' || App.period.mode === 'day' ? ' (MTD s/d tanggal terpilih)' : ''}` : '') + ' · penjualan, target harian, saran tindakan, produk & stok'); }
   const key = (scopeOn() ? App.ui.scope : 'all') + '|' + perfEnd() + '|' + (App.ui.typeF || '');
@@ -8864,6 +8899,7 @@ function pageSettings(view) {
   const ovRows = Object.entries(App.overrides || {}).map(([a, o]) => ({ art: a, name: artInfo(a).name, status: o.status || '', hidden: !!o.hidden }));
   const num = (id, label, v, min, max, step = 1) => `<div class="fld"><label for="${id}">${label}</label><input class="inp" type="number" id="${id}" value="${v}" min="${min}" max="${max}" step="${step}"></div>`;
   view.innerHTML = `<div class="stack">
+    ${phParamCard(PHP(), App.ph && App.ph.idx ? App.ph : null)}${ssrParamCard(SSRP())}
     <section class="card"><div class="card-h"><h3>Parameter analisis</h3></div>
       <div class="grid3">${num('sWin', 'Jendela penjualan untuk saran transfer (hari)', S.windowDays, 14, 365)}${num('sCov', 'Target cover transfer (bulan)', S.targetCover, .5, 6, .5)}</div>
       <div class="fld" style="margin-top:12px"><label for="sBrand">Brand dikecualikan (pisahkan koma)</label><input class="inp" id="sBrand" value="${esc(S.excludeBrands)}"></div>

@@ -1143,6 +1143,22 @@ body.shot .pr-tabs{display:none!important}
 .pt-tiles.ssr-tiles{display:grid!important;grid-template-columns:repeat(10,minmax(0,1fr))!important;gap:8px!important}
 @media (max-width:1600px){.pt-tiles.ssr-tiles{grid-template-columns:repeat(5,minmax(0,1fr))!important}}
 @media (max-width:760px){.pt-tiles.ssr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+
+.perf-kpi.k11,.perf-kpi.k12{grid-template-columns:repeat(6,1fr)}.perf-kpi.k11>.pt-tile:last-child{grid-column:span 2}
+@media (max-width:1100px){.perf-kpi.k11,.perf-kpi.k12{grid-template-columns:repeat(3,1fr)}.perf-kpi.k11>.pt-tile:last-child{grid-column:span 1}.perf-kpi.k11>.pt-tile:nth-last-child(2){grid-column:span 2}}
+@media (max-width:760px){.perf-kpi.k11,.perf-kpi.k12{grid-template-columns:repeat(2,1fr)}.perf-kpi.k11>.pt-tile:nth-last-child(2){grid-column:span 1}.perf-kpi.k11>.pt-tile:last-child{grid-column:1/-1}}
+.perf-2x>.perf-col{gap:16px}.perf-2x>.perf-col>section{margin:0;flex:1}
+.perf-3.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:1100px){.perf-3.three{grid-template-columns:1fr 1fr}.perf-3.three>.pst:first-child{grid-column:1/-1}}
+@media (max-width:760px){.perf-3.three{grid-template-columns:1fr}}
+.perf-2>section{display:flex;flex-direction:column}
+#perfMC,#perfArt,#perfPr{flex:1;display:flex;flex-direction:column}
+#perfMC>.tbl-wrap,#perfArt>.tbl-wrap,#perfPr>.tbl-wrap{flex:1}
+#perfMC table,#perfArt table,#perfPr table{height:100%}
+.perf-3.three>.pst{min-width:0;display:block}.perf-3.three .tbl-wrap{width:100%}
+.hs-bar{display:flex;height:14px;border-radius:999px;overflow:hidden;margin:12px 0 6px;background:var(--line)}.hs-bar i{display:block;height:100%}
+.hs-leg{display:flex;flex-wrap:wrap;gap:4px 14px}.hs-leg>span{display:inline-flex;align-items:center;gap:5px}.hs-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.hs-cat{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 </style>
 </head>
 <body>
@@ -7515,8 +7531,36 @@ async function perfData() {
   const PM = new Map(); let pvTot = 0, totV = 0; const lmShare = (() => { let v = 0, pv = 0; for (const l of linesIn(pm + '-01', pm + '-' + pad(pd))) { const x = VAL(l); v += x; if (l.pn) pv += x; } return v ? pv / v : null; })();
   for (const l of L) { const v = VAL(l); totV += v; if (!l.pn) continue; pvTot += v; const x = PM.get(l.pn) || PM.set(l.pn, { k: l.pn, v: 0, q: 0, disc: 0, trx: new Set(), st: new Set() }).get(l.pn); x.v += v; if (!isPB(l.sku)) x.q += l.q; x.disc += (l.disc || l.pv || 0); if (l.q > 0) x.trx.add(l.s + l.d + l.o); x.st.add(l.s); }
   const promo = { share: totV ? pvTot / totV : null, lmShare, n: PM.size, v: pvTot, legacy: L.some(l => l.pn === undefined),
-    top: [...PM.values()].sort((a, b) => b.v - a.v).slice(0, 6).map(x => ({ k: x.k, v: x.v, sh: totV ? x.v / totV : null, trx: x.trx.size, bs: x.trx.size ? x.v / x.trx.size : null, upt: x.trx.size ? x.q / x.trx.size : null, q: x.q, roi: x.disc ? x.v / x.disc : null, ns: x.st.size })) };
-  return { D, m, sc, day, T, cur, lm, gLY: ly ? lyTy / ly - 1 : null, days, mc, art, stores, ra, stock, remDays: dim(m) - day, lyd, promo };
+    top: [...PM.values()].sort((a, b) => b.v - a.v).slice(0, 8).map(x => ({ k: x.k, v: x.v, sh: totV ? x.v / totV : null, trx: x.trx.size, bs: x.trx.size ? x.v / x.trx.size : null, upt: x.trx.size ? x.q / x.trx.size : null, q: x.q, roi: x.disc ? x.v / x.disc : null, ns: x.st.size })) };
+  /* Kesehatan Barang (BS) & SSR — sama dengan menu masing-masing */
+  let hs = null;
+  try {
+    const sc3 = codes.filter(c => App.stock[c]);
+    if (sc3.length) {
+      hs = { rows: {} }; const allB = !sc && !stPick().length && !App.ui.typeF;
+      const PH = await phLoad().catch(() => null);
+      if (PH && !PH.err && PH.built && PH.built.length) {
+        const P = PHP(), R = phCalc(PH, sc3), TG = PH.tgt || { st: {}, br: {} }; let n = 0, ok = 0, tw = 0; const cnt = { SL: 0, L: 0, CL: 0, SW: 0, DS: 0 }; let Dm = '';
+        for (const c of sc3) { const X = R.per[c]; if (!X) continue; if (X.D > Dm) Dm = X.D; }
+        const mD = (Dm || D).slice(0, 7);
+        for (const c of sc3) { const X = R.per[c]; if (!X || !X.n) continue; const t = ((TG.st || {})[c] || {})[mD] || P.tgt / 100; n += X.n; ok += X.ok; tw += t * X.n; for (const k in cnt) cnt[k] += X.cnt[k];
+          hs.rows[c] = Object.assign(hs.rows[c] || {}, { bs: X.pct, bsT: t, bsAch: X.pct != null && t ? X.pct / t : null }); }
+        const tg = allB && (TG.br || {})[mD] ? TG.br[mD] : (n ? tw / n : P.tgt / 100);
+        hs.bs = { act: n ? ok / n : null, tg, ach: n && tg ? ok / n / tg : null, cnt, n, D: Dm };
+      }
+      const SP = SSRP(), r0 = ssrRange(SP); await ensureMonths(r0.from, r0.to); App.cache = {};
+      const tKey = (App.phMeta && App.phMeta.ssrAt) || ''; let ST = null; if (tKey) { try { ST = (await apiCached('phtgt:ssr', tKey, 'phtgt', { kind: 'ssr' })).tgt; } catch (e) { } }
+      ST = ST || { st: {}, br: {} };
+      const C = ssrCalc(sc3), mS = (sc3.map(c => (App.stock[c] || {}).date).filter(Boolean).sort().pop() || D).slice(0, 7); let sv = 0, sl = 0, tw2 = 0, w2 = 0; const cat = {};
+      for (const c of sc3) { const X = C.per[c]; if (!X) continue; sv += X.sv; sl += X.sl; const t = ((ST.st || {})[c] || {})[mS] || null; if (t && X.sl) { tw2 += t * X.sl; w2 += X.sl; }
+        for (const k in X.cat) { const y = cat[k] || (cat[k] = { sv: 0, sl: 0 }); y.sv += X.cat[k].sv; y.sl += X.cat[k].sl; }
+        hs.rows[c] = Object.assign(hs.rows[c] || {}, { ssr: X.ssr, ssrT: t, ssrAch: ssrAch(t, X.ssr, SP.tol), ssrSt: ssrStat(t, X.ssr, SP.tol) }); }
+      const tS = allB && (ST.br || {})[mS] ? ST.br[mS] : (w2 ? tw2 / w2 : null), act = sl ? sv / sl : null, tol = sc ? SP.tol : SP.tolB;
+      hs.ssr = { act, tg: tS, tol, ach: ssrAch(tS, act, tol), st: ssrStat(tS, act, tol), sv, sl, cat: SSR_CATS.filter(k => cat[k]).map(k => ({ k, ssr: cat[k].sl ? cat[k].sv / cat[k].sl : null, sv: cat[k].sv })), basis: SSR_BASIS[SP.basis] || '' };
+      if (!hs.bs && !hs.ssr.sv) hs = null;
+    }
+  } catch (e) { console.error(e); hs = null; }
+  return { D, m, sc, day, T, cur, lm, gLY: ly ? lyTy / ly - 1 : null, days, mc, art, stores, ra, stock, remDays: dim(m) - day, lyd, promo, hs };
 }
 /* saran & tindakan otomatis dari data (seperti PICA) — untuk area (branch) atau toko */
 function perfAdvice(X) {
@@ -7575,6 +7619,8 @@ function perfAdvice(X) {
     if (Y.dn[0] && Y.dn[0].d < 0) add(2, '🧥', 'Kategori', `${Y.dn[0].k} paling menekan growth vs ${Y.y} (−${fmtRpS(-Y.dn[0].d)})`, `${Y.dn[0].g != null ? 'Turun ' + pct(Y.dn[0].g) + '. ' : ''}Cek ketersediaan artikel andalan ${Y.dn[0].k}, size/warna, dan posisi display.`); }
   if (X.promo && X.promo.top.length >= 2) { const P2 = X.promo.top.filter(x => x.roi != null), bp = P2.slice().sort((a, b) => b.roi - a.roi)[0], wp = P2.slice().sort((a, b) => a.roi - b.roi)[0];
     if (bp && wp && bp !== wp && bp.roi > wp.roi * 1.3) add(3, '🏷️', 'Promo', `Promo paling efisien: ${bp.k}`, `Sales Rp ${fmtX(bp.roi, 1)} per Rp1 diskon (vs ${wp.k} Rp ${fmtX(wp.roi, 1)}). Utamakan promo ini di display & ajakan kasir.`); }
+  if (X.hs && X.hs.bs && X.hs.bs.ach != null && X.hs.bs.ach < 1) { const B = X.hs.bs; add(B.ach < .95 ? 1 : 2, '🩺', 'Barang sehat', `Barang sehat ${fmtPct(B.act, 1)} di bawah target ${fmtPct(B.tg, 1)}`, `${fmtN(B.cnt.DS)} SKU Dead Stock & ${fmtN(B.cnt.SW)} SKU Slow. Pajang ulang di area depan, tawarkan saat closing, usulkan transfer/retur atau promo (menu Kesehatan Barang › daftar artikel).`); }
+  if (X.hs && X.hs.ssr && X.hs.ssr.st && X.hs.ssr.st !== 'Aman') { const S2 = X.hs.ssr; add(S2.ach != null && S2.ach < .85 ? 1 : 2, '⚖️', 'SSR', `SSR ${fmtX(S2.act, 2)} · ${S2.st.toLowerCase()} (target ${fmtX(S2.tg, 2)} ± ${fmtX(S2.tol, 1)})`, S2.st === 'Overstock' ? 'Stok terlalu banyak dibanding penjualan: tahan repeat order, dorong artikel slow/dead, transfer ke toko yang lebih laku.' : 'Stok kurang dibanding penjualan: cek Saran Repeat Order & transfer masuk untuk artikel laris supaya tidak kehilangan sales.'); }
   if (X.gLY != null && X.gLY < 0) add(2, '📉', 'Growth', `Di bawah tahun lalu (${pct(X.gLY)})`, 'Cek apa yang berbeda dari tahun lalu: promo, event, stok artikel andalan, jumlah RA.');
   return A.sort((a, b) => a.p - b.p).slice(0, 8);
 }
@@ -7998,6 +8044,21 @@ document.addEventListener('click', e => { const t = e.target; if (!t || (App.pag
   if (t.id === 'ssrReset') { saveSettings({ ssr: Object.assign({}, SSR_DEF) }, 'Pengaturan SSR dikembalikan'); return; }
   if (t.id === 'ssrSave') { const tol = Number(($('#ssrTol') || {}).value), tolB = Number(($('#ssrTolB') || {}).value); if (![tol, tolB].every(v => isFinite(v) && v >= 0)) { toast('Toleransi harus angka ≥ 0'); return; }
     saveSettings({ ssr: { basis: ($('#ssrBasis') || {}).value || 'r30', tol, tolB, eiger: !!($('#ssrEiger') || {}).checked } }, 'Pengaturan SSR disimpan'); } });
+const phAchCol = a => a == null ? '#64748B' : a >= 1 ? '#15803D' : a >= .95 ? '#CA8A04' : '#B91C1C';
+const ssrCol = st => st === 'Aman' ? '#15803D' : st === 'Overstock' ? '#B91C1C' : st === 'Kurang stok' ? '#C2410C' : '#334155';
+/* kartu Barang Sehat & SSR di Ringkasan Performance */
+function perfHsCard(X) {
+  const H = X.hs; if (!H) return `<section class="card"><div class="card-h"><h3>🩺 Barang sehat & ⚖️ SSR</h3></div><p class="muted small">Belum ada data. Upload Export by Bin & Item DSR, lalu buka menu Kesehatan Barang untuk membangun data pertama kali.</p></section>`;
+  const B = H.bs, S = H.ssr, t = (l, v, sub, bg) => `<div class="pt-tile" style="background:${bg}"><span>${l}</span><b>${v}</b><small style="color:#fff;opacity:.92">${sub}</small></div>`;
+  const bar = B && B.n ? `<div class="hs-bar">${PH_CAT.map(([k, nm, c]) => B.cnt[k] ? `<i style="flex:${B.cnt[k]};background:${c}" title="${nm}: ${fmtN(B.cnt[k])} SKU"></i>` : '').join('')}</div>
+    <div class="hs-leg small">${PH_CAT.map(([k, nm, c]) => `<span><i style="background:${c}"></i>${nm} <b>${fmtN(B.cnt[k])}</b> <span class="muted">${fmtPct(B.cnt[k] / B.n, 0)}</span></span>`).join('')}</div>` : '';
+  const cats = S && S.cat.length ? `<div class="hs-cat small"><b>SSR per kategori:</b> ${S.cat.map(c => `<span>${esc(c.k[0] + c.k.slice(1).toLowerCase())} <b style="color:${S.tg ? ssrCol(ssrStat(S.tg, c.ssr, S.tol)) : 'inherit'}">${c.ssr == null ? '–' : fmtX(c.ssr, 2)}</b></span>`).join('')}</div>` : '';
+  return `<section class="card"><div class="card-h"><h3>🩺 Barang sehat & ⚖️ SSR</h3><span class="small muted">${B && B.D ? 'stok per ' + esc(fmtDate(B.D)) + ' · ' : ''}sama dengan menu Kesehatan Barang & SSR</span></div>
+    <div class="pt-tiles perf-ly">
+      ${B ? t('BS Actual', fmtPct(B.act, 1), `target ${fmtPct(B.tg, 1)}`, '#0B1B4A') + t('BS %Ach', fmtPct(B.ach, 1), `${fmtN(B.cnt.SW + B.cnt.DS)} SKU slow/dead`, phAchCol(B.ach)) : ''}
+      ${S && S.sl ? t('SSR', fmtX(S.act, 2), S.tg ? `target ${fmtX(S.tg, 2)} ± ${fmtX(S.tol, 1)}` : 'target belum ada', '#334155') + t('SSR %Ach', fmtPct(S.ach, 1), S.st || '–', ssrCol(S.st)) : ''}
+    </div>${bar}${cats}</section>`;
+}
 function pagePerf(view) {
   { const e = perfEnd(); setHead('Ringkasan Performance', (scopeOn() ? 'Toko ' + sName(App.ui.scope) : 'Branch Jateng 01 · semua toko') + (e ? ` · periode 1–${+e.slice(8)} ${fmtMonth(e.slice(0, 7))}${App.period.mode === 'range' || App.period.mode === 'day' ? ' (MTD s/d tanggal terpilih)' : ''}` : '') + ' · penjualan, target harian, saran tindakan, produk & stok'); }
   const key = (scopeOn() ? App.ui.scope : 'all') + '|' + perfEnd() + '|' + (App.ui.typeF || '');
@@ -8018,7 +8079,7 @@ function pagePerf(view) {
   const best = past.slice().sort((a, b) => b.ach - a.ach)[0], worst = past.slice().sort((a, b) => a.ach - b.ach)[0];
   const st = X.stock, ADV = perfAdvice(X), PR = { 1: ['Prioritas', '#B91C1C'], 2: ['Penting', '#C2410C'], 3: ['Pertahankan', '#15803D'] };
   view.innerHTML = `<div class="stack perf">
-  <div class="perf-kpi">
+  <div class="perf-kpi k${10 + (X.hs && X.hs.bs ? 1 : 0) + (X.hs && X.hs.ssr && X.hs.ssr.sl ? 1 : 0)}">
     ${tile('Sales MTD', fmtRpS(cur.v), 'target bulan ' + fmtRpS(T.T), '#0B1B4A')}
     ${tile('Ach s/d tanggal', T.cAch == null ? '–' : fmtPct(T.cAch, 1), 'target s/d tgl ' + fmtRpS(T.cT), col(T.cAch))}
     ${tile('Ach 1 bulan', T.mAch == null ? '–' : fmtPct(T.mAch, 1), `butuh ${fmtRpS(need)}/hari · ${X.remDays} hari lagi`)}
@@ -8029,6 +8090,8 @@ function pagePerf(view) {
     ${tile('UPT', fmtX(trx ? cur.q / trx : null, 2), sg(g(trx ? cur.q / trx : 0, trxL ? lm.q / trxL : 0)) + ' vs bln lalu')}
     ${tile('Porsi sales promo', fmtPct(cur.v ? cur.vp / cur.v : null, 1), 'potongan ' + fmtRpS(cur.pv))}
     ${tile('Hari capai target', `${okDays}/${past.length}`, 'hari sales ≥ target harian', okDays / Math.max(1, past.length) >= .5 ? '#15803D' : '#C2410C')}
+    ${X.hs && X.hs.bs ? tile('Barang sehat (BS)', fmtPct(X.hs.bs.act, 1), `target ${fmtPct(X.hs.bs.tg, 1)} · ach ${fmtPct(X.hs.bs.ach, 1)}`, phAchCol(X.hs.bs.ach)) : ''}
+    ${X.hs && X.hs.ssr && X.hs.ssr.sl ? tile('SSR', fmtX(X.hs.ssr.act, 2), `${X.hs.ssr.st || 'tanpa target'}${X.hs.ssr.tg ? ' · target ' + fmtX(X.hs.ssr.tg, 2) : ''}`, ssrCol(X.hs.ssr.st)) : ''}
   </div>
   <section class="card"><div class="card-h"><h3>🎯 Pencapaian sales vs target per hari</h3><span class="small muted">1–${X.day} ${esc(fmtMonth(X.m))} · ${esc(VL())}</span></div>
     <div class="perf-legend small"><span><i style="background:#15803D"></i>sales ≥ target hari itu</span><span><i style="background:#F26B21"></i>di bawah target</span><span><i class="ln" style="background:#0F3192"></i>target harian (bobot harian)</span><span><i class="ln dash"></i>Ach kumulatif (%)</span></div>
@@ -8042,7 +8105,7 @@ function pagePerf(view) {
     </div><div id="perfDT" hidden></div></section>
   <section class="card"><div class="card-h"><h3>💡 Saran & tindakan untuk ${X.sc ? 'toko' : 'area'}</h3><span class="small muted">disusun otomatis dari data · urut prioritas</span></div>
     <div class="perf-adv">${ADV.map(a => `<div class="adv" style="--c:${PR[a.p][1]}"><div class="adv-h"><span class="adv-ic">${a.ic}</span><span class="adv-tag">${esc(a.tag)}</span><span class="adv-p">${PR[a.p][0]}</span></div><b>${esc(a.t)}</b><p>${esc(a.d)}</p></div>`).join('') || '<p class="muted small">Belum ada saran — data bulan ini masih sedikit.</p>'}</div></section>
-  <div class="perf-2 perf-2x">
+  <div class="perf-2 perf-2x"><div class="perf-col">
     <section class="card"><div class="card-h"><h3>📈 Transaksi, basket & UPT vs tahun lalu</h3><span class="small muted">${X.lyd ? `MTD ${X.lyd.n} hari sebanding · sama dengan menu Growth` : 'butuh Item DSR tahun lalu'}</span></div>
       ${X.lyd ? (() => { const Y = X.lyd, a = Y.cur, b = Y.ly, ta = a.trx.size, tb = b.trx.size, gg = (x, y) => y ? x / y - 1 : null;
         const gt = (l, gv, v1, v2) => `<div class="pt-tile" style="background:${gv == null ? '#0F3192' : gv >= 0 ? '#13806F' : '#C0392B'}"><span>${l}</span><b>${gv == null ? '–' : (gv >= 0 ? '+' : '') + fmtPct(gv, 1)}</b><small style="color:#fff;opacity:.92">${v1} vs ${v2}</small></div>`;
@@ -8050,6 +8113,7 @@ function pagePerf(view) {
         return `<div class="pt-tiles perf-ly">${gt('Transaksi', gg(ta, tb), fmtN(ta), fmtN(tb))}${gt('Basket size', gg(ta ? a.v / ta : 0, tb ? b.v / tb : 0), fmtRpS(ta ? a.v / ta : 0), fmtRpS(tb ? b.v / tb : 0))}${gt('UPT', gg(ta ? a.q / ta : 0, tb ? b.q / tb : 0), fmtX(ta ? a.q / ta : null, 2), fmtX(tb ? b.q / tb : null, 2))}${gt('Qty terjual', gg(a.q, b.q), fmtN(a.q), fmtN(b.q))}</div>
           <div class="perf-why small">${Y.up.length ? `<div class="up">▲ <b>Pendorong naik:</b> ${Y.up.map(nm).join(', ')}</div>` : ''}${Y.dn.length ? `<div class="dn">▼ <b>Penyebab turun:</b> ${Y.dn.map(nm).join(', ')}</div>` : ''}</div>`; })()
       : `<p class="muted small">Upload Item DSR ${esc(fmtMonth((+X.m.slice(0, 4) - 1) + X.m.slice(4)))} di Kelola data supaya transaksi, basket, UPT & kategori bisa dibandingkan dengan tahun lalu.</p>`}</section>
+    ${perfHsCard(X)}</div>
     <section class="card"><div class="card-h"><h3>🏷️ Promo bulan ini</h3><span class="small muted">MTD · sama dengan menu Kontribusi Promo</span></div>
       ${X.promo.legacy && !X.promo.n ? '<p class="muted small">Nama promo belum tersimpan untuk data bulan ini. Upload ulang Item DSR bulan ini.</p>' : `<div class="pt-tiles perf-ly">
         <div class="pt-tile" style="background:#0B1B4A"><span>Porsi sales promo</span><b>${fmtPct(X.promo.share, 1)}</b><small>${fmtRpS(X.promo.v)} lewat promo</small></div>
@@ -8069,9 +8133,9 @@ function pagePerf(view) {
       ${tile('Stock cover', st.cover == null ? '–' : fmtN(Math.round(st.cover)) + ' hari', 'stok ÷ qty terjual/hari', st.cover != null && st.cover > 120 ? '#C2410C' : '')}
       ${st.cat.map(c => tile(c.k, fmtN(c.q) + ' pcs', fmtRpS(c.v) + ' · ' + fmtPct(st.qty ? c.q / st.qty : null, 1))).join('')}
     </div>
-    <div class="perf-3"><div><h4 class="perf-h4">Stok vs terjual per MC Lv3</h4><div id="perfSM"></div></div>
-      <div class="perf-col"><div><h4 class="perf-h4">⚠ Laris tapi stok habis</h4><div id="perfOOS"></div></div>
-      <div><h4 class="perf-h4">🐢 Belum terjual bulan ini</h4><div id="perfSlow"></div></div></div></div>`
+    <div class="perf-3 three"><div class="pst"><h4 class="perf-h4">Stok vs terjual per MC Lv3</h4><div id="perfSM"></div></div>
+      <div class="pst"><h4 class="perf-h4">⚠ Laris tapi stok habis</h4><div id="perfOOS"></div></div>
+      <div class="pst"><h4 class="perf-h4">🐢 Belum terjual bulan ini</h4><div id="perfSlow"></div></div></div>`
     : '<p class="muted small">Stok belum diupload (Export by Bin).</p>'}</section></div>`;
   const cv = $('#perfC');
   if (cv && typeof Chart !== 'undefined') App.charts.push(new Chart(cv, { data: { labels: X.days.map(d => +d.d.slice(8)), datasets: [
@@ -8097,8 +8161,10 @@ function pagePerf(view) {
       { k: 'trx', label: 'Trx', r: 1, h: r => fmtN(r.trx) }, { k: 'atv', label: 'ATV', r: 1, h: r => fmtRpS(r.atv) }, { k: 'upt', label: 'UPT', r: 1, h: r => fmtX(r.upt, 2) }] })
     : tbl('perfST', { rows: X.stores, sort: { k: 'achTD', dir: 'desc' }, limit: 30, onRow: r => { App.ui.scope = r.c; App.perf = null; render(); window.scrollTo(0, 0); }, cols: [
       { k: 'name', label: 'Toko', h: r => `<b>${esc(r.name)}</b>` }, { k: 'sales', label: 'Sales MTD', r: 1, h: r => fmtRpS(r.sales) }, { k: 'achTD', label: 'Ach s/d tgl', r: 1, h: r => `<b style="color:${col(r.achTD)}">${fmtPct(r.achTD, 1)}</b>` },
-      { k: 'achM', label: 'Ach bulan', r: 1, h: r => fmtPct(r.achM, 1) }, { k: 'gLM', label: 'vs bln lalu', r: 1, h: r => chgH(r.gLM) }, { k: 'trx', label: 'Trx', r: 1, h: r => fmtN(r.trx) }, { k: 'atv', label: 'ATV', r: 1, h: r => fmtRpS(r.atv) }, { k: 'upt', label: 'UPT', r: 1, h: r => fmtX(r.upt, 2) }] });
-  if ($('#perfPr')) $('#perfPr').innerHTML = tbl('perfPr', { rows: X.promo.top, limit: 6, empty: 'Belum ada penjualan promo.', cols: [
+      { k: 'achM', label: 'Ach bulan', r: 1, h: r => fmtPct(r.achM, 1) }, { k: 'gLM', label: 'vs bln lalu', r: 1, h: r => chgH(r.gLM) }, { k: 'trx', label: 'Trx', r: 1, h: r => fmtN(r.trx) }, { k: 'atv', label: 'ATV', r: 1, h: r => fmtRpS(r.atv) }, { k: 'upt', label: 'UPT', r: 1, h: r => fmtX(r.upt, 2) },
+      ...(X.hs ? [{ k: 'bs', label: 'Barang sehat', r: 1, v: r => ((X.hs.rows[r.c] || {}).bsAch), h: r => { const h = X.hs.rows[r.c] || {}; return h.bs == null ? '–' : `<b style="color:${phAchCol(h.bsAch)}">${fmtPct(h.bs, 1)}</b>`; } },
+        { k: 'ssr', label: 'SSR', r: 1, v: r => ((X.hs.rows[r.c] || {}).ssr), h: r => { const h = X.hs.rows[r.c] || {}; return h.ssr == null ? '–' : `<b style="color:${ssrCol(h.ssrSt)}">${fmtX(h.ssr, 2)}</b>${h.ssrSt && h.ssrSt !== 'Aman' ? `<span class="sub">${h.ssrSt}</span>` : ''}`; } }] : [])] });
+  if ($('#perfPr')) $('#perfPr').innerHTML = tbl('perfPr', { rows: X.promo.top, limit: 8, empty: 'Belum ada penjualan promo.', cols: [
     { k: 'k', label: 'Promo', h: r => `<b>${esc(r.k)}</b><div class="small muted">${r.ns} toko</div>` }, { k: 'v', label: 'Sales', r: 1, h: r => fmtRpS(r.v) }, { k: 'sh', label: '% sales', r: 1, h: r => `<b>${fmtPct(r.sh, 1)}</b>` },
     { k: 'trx', label: 'Trx', r: 1, h: r => fmtN(r.trx) }, { k: 'bs', label: 'Basket', r: 1, h: r => r.bs == null ? '–' : fmtRpS(r.bs) }, { k: 'upt', label: 'UPT', r: 1, h: r => r.upt == null ? '–' : fmtX(r.upt, 2) },
     { k: 'roi', label: 'Sales / Rp1 diskon', r: 1, h: r => r.roi == null ? '–' : 'Rp ' + fmtX(r.roi, 1) }] });

@@ -3897,6 +3897,12 @@ function pageLost(view) {
   const daily = new Map(); for (const x of cur) { const d = daily.get(x.d) || { v: 0, n: 0 }; d.v += lostAmt(x).v; d.n++; daily.set(x.d, d); }
   /* penjualan per toko untuk rasio */
   const salesBy = new Map(); for (const l of linesIn(from, to, st || null)) salesBy.set(l.s, (salesBy.get(l.s) || 0) + l.g);
+  /* semua toko aktif ikut tampil, termasuk yang belum input (kemungkinan lupa input) */
+  const lsDays = new Map(), lsLastD = new Map(); for (const x of cur) { (lsDays.get(x.s) || lsDays.set(x.s, new Set()).get(x.s)).add(x.d); if (x.d > (lsLastD.get(x.s) || '')) lsLastD.set(x.s, x.d); }
+  const allLast = new Map(); for (const x of L) if (x.d > (allLast.get(x.s) || '')) allLast.set(x.s, x.d);
+  const stRows = [...new Set([...codes.filter(c => typeOk(c) && sType(c) !== 'bz'), ...byStore.map(g => g.k)])].filter(c => !st || c === st).map(c => { const g = byStore.find(x => x.k === c) || { q: 0, v: 0, n: 0 };
+    return { c, name: sName(c), q: g.q, v: g.v, n: g.n, nd: (lsDays.get(c) || new Set()).size, last: lsLastD.get(c) || allLast.get(c) || '', ratio: salesBy.get(c) ? g.v / salesBy.get(c) : null }; });
+  const noInp = stRows.filter(r => !r.n).length;
   const stockAll = a => { let t = 0; const per = []; for (const c of storeCodes()) { const s = stockByArt(c).get(a); if (s && s.t > 0) { t += s.t; per.push([c, s.t]); } } per.sort((x, y) => y[1] - x[1]); return { t, per }; };
   view.innerHTML = `<div class="stack">
     <div class="filters" style="margin:0"><label class="small muted" for="lsM">Bulan</label><select id="lsM" class="inp">${months.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${fmtMonth(x)}</option>`).join('')}</select>
@@ -3909,20 +3915,16 @@ function pageLost(view) {
       <div class="pt-tile"><span>Lost vs sales</span><b>${salesV ? fmtPct(T.v / salesV, 1) : '–'}</b><small>dari ${fmtRpS(salesV)} gross sales</small></div>
       <div class="pt-tile" style="background:#0B1B4A"><span>Updated data</span><b>${fmtDateS(last)}</b><small>${fmtN(byArt.length)} artikel unik</small></div>
     </div>
+    <section class="card ls-top"><div class="card-h"><h3>Lost sales per toko · ${esc(fmtMonth(m))} (1–${day})</h3><p class="small muted">${noInp ? `<b style="color:#B91C1C">${noInp} toko belum input bulan ini</b> · ` : ''}hari input = jumlah hari toko mengisi lost sales · klik toko untuk filter</p></div><div id="lsStoreT"></div>
+      <div class="card-h" style="margin-top:14px"><h3>Lost sales harian</h3><p class="small muted">batang = nilai, garis = jumlah input</p></div><div class="chart-box" style="height:220px;min-height:0"><canvas id="lsDay"></canvas></div></section>
     ${fixed ? `<div class="note">${fixed} baris punya harga di bawah Rp1.000 (kemungkinan salah input), jadi nilainya dihitung dari harga master artikel.</div>` : ''}
     <div class="grid g2">
-      <section class="card"><div class="card-h"><h3>Lost sales harian</h3><p class="small muted">batang = nilai, garis = jumlah input</p></div><div class="chart-box"><canvas id="lsDay"></canvas></div></section>
-      <div class="stack">
         <section class="card"><div class="card-h"><h3>Alasan lost sales</h3><p class="small muted">dikelompokkan dari kolom Reason</p></div><div class="chart-box" style="min-height:200px"><canvas id="lsRs"></canvas></div></section>
-        <section class="card"><div class="card-h"><h3>Type</h3><p class="small muted">NOI / NOS</p></div><div class="chart-box" style="min-height:150px"><canvas id="lsTy"></canvas></div></section>
-      </div>
+        <section class="card"><div class="card-h"><h3>Type</h3><p class="small muted">NOI / NOS</p></div><div class="chart-box" style="min-height:200px"><canvas id="lsTy"></canvas></div></section>
     </div>
     <div class="grid g2">
-      <section class="card"><div class="card-h"><h3>Per toko</h3><p class="small muted">klik untuk filter</p></div><div id="lsStoreT"></div></section>
-      <div class="stack">
         <section class="card"><div class="card-h"><h3>Lost by MC Lv.3</h3></div><div class="chart-box" style="height:${Math.max(160, byL3.length * 30 + 40)}px"><canvas id="lsL3"></canvas></div></section>
         <section class="card"><div class="card-h"><h3>Lost by MC Lv.4</h3><p class="small muted">10 teratas</p></div><div class="chart-box" style="height:${Math.max(160, Math.min(10, byL4.length) * 28 + 40)}px"><canvas id="lsL4"></canvas></div></section>
-      </div>
     </div>
     <section class="card"><div class="card-h"><h3>Artikel paling sering dicari tapi tidak terlayani</h3><p class="small muted">dengan stok area saat ini, untuk bahan transfer / order</p></div><div id="lsArtT"></div></section>
     <section class="card shot-skip"><div class="card-h"><h3>Alasan asli (Reason)</h3><p class="small muted">teks asli dari input toko beserta kelompoknya</p></div><div id="lsRawT"></div></section>
@@ -3937,9 +3939,12 @@ function pageLost(view) {
     App.charts.push(new Chart($('#lsRs'), { type: 'doughnut', data: { labels: byRs.map(x => x.k), datasets: [{ data: byRs.map(x => x.n), backgroundColor: PAL, borderWidth: 1 }] }, options: { maintainAspectRatio: false, cutout: '55%', plugins: { legend: { position: 'right', labels: { color: ink, boxWidth: 10, font: { size: 11 } } }, tooltip: { callbacks: { label: c => c.label + ': ' + c.parsed + ' input · ' + fmtRpS(byRs[c.dataIndex].v) } } } } }));
     App.charts.push(new Chart($('#lsTy'), { type: 'doughnut', data: { labels: byTy.map(x => x.k), datasets: [{ data: byTy.map(x => x.n), backgroundColor: PAL, borderWidth: 1 }] }, options: { maintainAspectRatio: false, cutout: '55%', plugins: { legend: { position: 'right', labels: { color: ink, boxWidth: 10 } }, tooltip: { callbacks: { label: c => c.label + ': ' + c.parsed + ' input · ' + fmtRpS(byTy[c.dataIndex].v) } } } } }));
   }
-  $('#lsStoreT').innerHTML = tbl('lsStore', { rows: byStore.map(g => ({ c: g.k, name: sName(g.k), q: g.q, v: g.v, n: g.n, ratio: salesBy.get(g.k) ? g.v / salesBy.get(g.k) : null })), sort: { k: 'q', dir: 'desc' }, limit: 40, onRow: r => { App.ui.lsStore = r.c; render(); window.scrollTo(0, 0); }, cols: [
-    { k: 'c', label: 'Site', h: r => `<span class="tn">${esc(r.c)}</span>` }, { k: 'name', label: 'Location name', h: r => `<b class="small">${esc(r.name)}</b>` },
-    { k: 'q', label: 'Qty', r: 1, h: r => fmtN(r.q) }, { k: 'v', label: 'Sale amount', r: 1, h: r => fmtN(r.v) }, { k: 'n', label: 'Input', r: 1, h: r => fmtN(r.n) }, { k: 'ratio', label: '% vs sales', r: 1, h: r => fmtPct(r.ratio, 1) }] });
+  $('#lsStoreT').innerHTML = tbl('lsStore', { rows: stRows, sort: { k: 'q', dir: 'desc' }, limit: 40, onRow: r => { App.ui.lsStore = r.c === App.ui.lsStore ? '' : r.c; render(); }, cols: [
+    { k: 'c', label: 'Site', h: r => `<span class="tn">${esc(r.c)}</span>` }, { k: 'name', label: 'Location name', h: r => `<b class="small">${esc(r.name)}</b>` + (r.n ? '' : ' <span class="ph-b" style="background:#B91C1C">Belum input</span>') },
+    { k: 'q', label: 'Qty', r: 1, h: r => r.n ? fmtN(r.q) : '<span style="color:#B91C1C">0</span>' }, { k: 'v', label: 'Sale amount', r: 1, h: r => fmtN(r.v) }, { k: 'n', label: 'Input', r: 1, h: r => fmtN(r.n) },
+    { k: 'nd', label: 'Hari input', r: 1, h: r => `<b style="color:${!r.nd ? '#B91C1C' : r.nd / day < .5 ? '#C2410C' : 'inherit'}">${r.nd}</b><span class="muted small">/${day}</span>` },
+    { k: 'last', label: 'Terakhir input', r: 1, h: r => r.last ? fmtDateS(r.last) : '<span class="muted">belum pernah</span>' },
+    { k: 'ratio', label: '% vs sales', r: 1, h: r => fmtPct(r.ratio, 1) }] });
   $('#lsArtT').innerHTML = tbl('lsArt', { rows: byArt.map(g => { const s0 = stockAll(g.k); return { art: g.k, name: g.name, l4: g.l4, q: g.q, v: g.v, n: g.n, ns: g.stores.size, stk: s0.t, where: s0.per.slice(0, 3).map(([c, t]) => sName(c) + ' ' + t).join(', ') }; }), sort: { k: 'q', dir: 'desc' }, limit: 20, onRow: r => openProduct(r.art, null), cols: [
     { k: 'name', label: 'Artikel', h: r => prodCell(r.art, r.name, r.art + ' · ' + r.l4) }, { k: 'q', label: 'Qty lost', r: 1, h: r => `<b>${fmtN(r.q)}</b>` }, { k: 'v', label: 'Nilai', r: 1, h: r => fmtRpS(r.v) },
     { k: 'ns', label: 'Toko', r: 1, h: r => fmtN(r.ns) }, { k: 'stk', label: 'Stok area', r: 1, h: r => r.stk ? fmtN(r.stk) : '<span style="color:var(--bad)">0</span>' }, { k: 'where', label: 'Ada di', ns: 1, h: r => `<span class="small muted">${esc(r.where || 'tidak ada di toko area')}</span>` }] });

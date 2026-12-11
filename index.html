@@ -1139,6 +1139,10 @@ body.shot .pr-tabs{display:none!important}
 .ph-chk{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:10px;font-size:13px}.ph-chk label{display:flex;gap:5px;align-items:center}
 .ph-ul{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .ph-ho{margin-top:12px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px;font-size:13px}
+
+.pt-tiles.ssr-tiles{display:grid!important;grid-template-columns:repeat(10,minmax(0,1fr))!important;gap:8px!important}
+@media (max-width:1600px){.pt-tiles.ssr-tiles{grid-template-columns:repeat(5,minmax(0,1fr))!important}}
+@media (max-width:760px){.pt-tiles.ssr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 </style>
 </head>
 <body>
@@ -1282,37 +1286,39 @@ function detectSheet(rows, fileName) {
   return null;
 }
 /* Target barang sehat (sheet "Target BS" file HO): kolom Site + target % per bulan (Breakdown TGT by Month, Jan–Des) */
-function parseBsTarget(rows, fileName, sheet) {
-  const S = v => String(v == null ? '' : v).trim();
+function parseBsTarget(rows, fileName, sheet, mode) {
+  const S = v => String(v == null ? '' : v).trim(), ssr = mode === 'ssr', nm = ssr ? 'Target SSR' : 'Target BS';
   let mr = -1, start = -1;
-  for (let i = 0; i < Math.min(rows.length, 20); i++) { const r = rows[i] || [], js = []; r.forEach((v, j) => { if (/^jan(uari|uary)?$/i.test(S(v))) js.push(j); }); if (js.length) { mr = i; start = js[js.length - 1]; } if (js.length >= 2) break; }
-  if (mr < 0) throw new Error('Baris bulan (Jan–Des) di sheet Target BS tidak ditemukan.');
+  for (let i = 0; i < Math.min(rows.length, 20); i++) { const r = rows[i] || [], js = []; r.forEach((v, j) => { if (/^jan(uari|uary)?$/i.test(S(v))) js.push(j); });
+    /* Target SSR: bulan target ada setelah kolom "SSR Plan" (bagian TO BE) */
+    const sp = ssr ? r.findIndex(v => /ssr\s*plan/i.test(S(v))) : -1;
+    if (sp >= 0 && /^jan/i.test(S(r[sp + 1]))) { mr = i; start = sp + 1; break; }
+    if (js.length) { mr = i; start = js[js.length - 1]; } if (js.length >= 2 && !ssr) break; }
+  if (mr < 0) throw new Error('Baris bulan (Jan–Des) di sheet ' + nm + ' tidak ditemukan.');
   const cnt = {}; for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || []; for (let j = 0; j < Math.min(start, 12); j++) if (/^\d{4}$/.test(S(r[j]).replace(/\.0$/, ''))) cnt[j] = (cnt[j] || 0) + 1; }
   const cc = +Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || b - a)[0]; if (!(cc >= 0)) throw new Error('Kolom kode toko (Site) tidak ditemukan.');
-  const y = ((/20\d{2}/.exec(fileName + ' ' + sheet) || [])[0]) || todayISO().slice(0, 4), want = new Set(storeCodes()), data = {}, lbl = {}, val = v => { let x = Number(v); if (!isFinite(x) || x <= 0) return null; if (x > 1.5) x /= 100; return +x.toFixed(4); };
+  const y = ((/20\d{2}/.exec(fileName + ' ' + sheet) || [])[0]) || todayISO().slice(0, 4), want = new Set(storeCodes()), data = {}, lbl = {}, val = v => { let x = Number(v); if (!isFinite(x) || x <= 0) return null; if (!ssr && x > 1.5) x /= 100; return +x.toFixed(4); };
   const mOf = k => y + '-' + pad(k + 1);
   for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || [], c = S(r[cc]).replace(/\.0$/, ''); if (!want.has(c)) continue;
     const o = {}; for (let k = 0; k < 12; k++) { const v = val(r[start + k]); if (v != null) o[mOf(k)] = v; } if (Object.keys(o).length) data[c] = o;
-    for (let j = 0; j < start; j++) { const t = S(r[j]); if (t && !/^\d+$/.test(t) && t.length <= 20) lbl[t] = (lbl[t] || 0) + 1; } }
-  const n = Object.keys(data).length; if (!n) throw new Error('Tidak ada toko Hub yang ditemukan di sheet Target BS.');
+    for (let j = 0; j < start; j++) { const t = S(r[j]); if (t && /[A-Za-z]{2}/.test(t) && t.length <= 20) lbl[t] = (lbl[t] || 0) + 1; } }
+  const n = Object.keys(data).length; if (!n) throw new Error('Tidak ada toko Hub yang ditemukan di sheet ' + nm + '.');
   /* baris branch (mis. "JATENG 01"): label yang dimiliki semua toko Hub, bukan regional */
   const brL = Object.keys(lbl).filter(t => lbl[t] >= n * .8 && !/^reg/i.test(t) && /\d{2}$/.test(t)).sort((a, b) => lbl[b] - lbl[a])[0], branch = {};
   if (brL) for (let i = mr + 1; i < rows.length; i++) { const r = rows[i] || []; if (S(r[cc])) continue; if (!r.slice(0, start).some(v => S(v) === brL)) continue;
     for (let k = 0; k < 12; k++) { const v = val(r[start + k]); if (v != null) branch[mOf(k)] = v; } break; }
   const miss = [...want].filter(c => !data[c]);
-  return { kind: 'BST', file: fileName, year: y, data, branch, brL: brL || '', n, miss };
+  return { kind: ssr ? 'SST' : 'BST', file: fileName, year: y, data, branch, brL: brL || '', n, miss };
 }
 /* membaca semua sheet: satu file boleh berisi target sales, target OmniChannel, dan bobot harian sekaligus */
 function parseWorkbookAll(buf, fileName) {
   /* dense + tanpa teks/HTML sel: memori ±50% lebih kecil (penting untuk Master Artikel ±23 MB) */
   const wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, cellText: false, cellHTML: false, cellNF: false });
   const out = [], errs = [], miss = [];
-  const hasBs = wb.SheetNames.some(sn => /target\s*bs/i.test(sn));
   for (const sn of wb.SheetNames) {
-    if (hasBs && /target\s*ssr/i.test(sn)) continue;
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null, blankrows: false });
     const label = wb.SheetNames.length > 1 ? fileName + ' › ' + sn : fileName;
-    if (/target\s*bs/i.test(sn)) { try { out.push(Object.assign(parseBsTarget(rows, fileName, sn), { sheet: sn })); } catch (e) { errs.push({ file: label, err: e.message || String(e) }); } continue; }
+    if (/target\s*(bs|ssr)/i.test(sn)) { try { out.push(Object.assign(parseBsTarget(rows, fileName, sn, /ssr/i.test(sn) ? 'ssr' : 'bs'), { sheet: sn })); } catch (e) { errs.push({ file: label, err: e.message || String(e) }); } continue; }
     try { const r = detectSheet(rows, label); if (r && !(r.kind === 'DLY' && /kumulatif|cumulative|akumulasi/i.test(sn))) { r.sheet = sn; out.push(r); } else if (!r) miss.push(rows); }
     catch (e) { errs.push({ file: label, err: e.message || String(e) }); }
   }
@@ -2149,7 +2155,7 @@ async function loadMaster(force) {
   App.mst = M; App.cache = {};
   /* info master berubah saat sedang memuat (mis. data lama dari cache HP lalu data server terbaru masuk): muat ulang sekali lagi */
   if (App.mstStale) { App.mstStale = false; setTimeout(() => loadMaster(true), 0); }
-  if (['produk', 'stok', 'toko', 'admin', 'promostock', 'lost', 'pareto', 'health'].includes(App.page) && !$('#ov')) render();
+  if (['produk', 'stok', 'toko', 'admin', 'promostock', 'lost', 'pareto', 'health', 'ssr'].includes(App.page) && !$('#ov')) render();
 }
 const mItem = key => App.mst.master && App.mst.master.items ? App.mst.master.items[key] : null;
 const colorOfSku = sku => { const k = App.mst.sku && App.mst.sku.get(sku); if (k) return k.split('.').slice(1).join('.'); const p = String((App.sku[sku] || [])[0] || '').split(','); return (p[1] || '').trim().toUpperCase(); };
@@ -2707,7 +2713,7 @@ const ICON = {
 };
 const NAV = [
   { k: 'sales', label: 'Sales Performance', icon: 'area', items: [['omset', 'Share Omset Harian', 'Update sales per 2 jam dari toko piket'], ['report', 'Monitoring Sales', 'Achievement, UPT & basket size'], ['trend', 'Sales Trend', 'Jam, hari, UPT & basket harian'], ['promo', 'Kontribusi Promo', 'Porsi tiap promo terhadap sales'], ['omni', 'Monitoring OmniChannel', 'EA, Eigerindo Voucher, Tax Invoice, EASAP'], ['eac', 'Sales Member EAC', 'KPI penjualan ke member'], ['ra', 'RA Performance', 'Transaksi, UPT & basket per sales person'], ['pareto', 'Product Pareto', 'Kontribusi kategori & produk (80/20)'], ['growth', 'Growth vs Tahun Lalu', 'Harian, MTD & YTD dibanding tahun lalu']] },
-  { k: 'inv', label: 'Inventory', icon: 'produk', items: [['produk', 'Stock Inventory', 'Stok qty & value per MC Lv2–Lv4, artikel, SKU, SMDS/DCNP'], ['transfer', 'Saran Transfer Stok', 'Pindahkan stok dari toko yang menumpuk ke toko yang butuh'], ['ro', 'Saran Repeat Order', 'Order ke gudang HO untuk stok yang menipis'], ['promostock', 'Stok DCNP/SMDS', 'Stok barang diskon per MC Lv2–Lv4'], ['health', 'Kesehatan Barang', '% barang sehat per toko dari PLC & sell-through'], ['detention', 'Detention Stock', '% generic & varian terdisplay per toko'], ['bc', 'Blind Counting', 'Progres stock opname harian per toko'], ['satr', 'SA-TR', 'Bin transit SA-TR-01-00 harian · plus & minus'], ['sabo', 'SA-BO', 'Bin booking SA-BO-01-00 harian']] },
+  { k: 'inv', label: 'Inventory', icon: 'produk', items: [['produk', 'Stock Inventory', 'Stok qty & value per MC Lv2–Lv4, artikel, SKU, SMDS/DCNP'], ['transfer', 'Saran Transfer Stok', 'Pindahkan stok dari toko yang menumpuk ke toko yang butuh'], ['ro', 'Saran Repeat Order', 'Order ke gudang HO untuk stok yang menipis'], ['promostock', 'Stok DCNP/SMDS', 'Stok barang diskon per MC Lv2–Lv4'], ['health', 'Kesehatan Barang', '% barang sehat per toko dari PLC & sell-through'], ['ssr', 'SSR', 'Stock to Sales Ratio: nilai stok ÷ sales vs target'], ['detention', 'Detention Stock', '% generic & varian terdisplay per toko'], ['bc', 'Blind Counting', 'Progres stock opname harian per toko'], ['satr', 'SA-TR', 'Bin transit SA-TR-01-00 harian · plus & minus'], ['sabo', 'SA-BO', 'Bin booking SA-BO-01-00 harian']] },
   { k: 'lost', label: 'Lost Sales', icon: 'lost' },
   { k: 'pica', label: 'Analisa PICA', icon: 'pica' },
   { k: 'juknis', label: 'Promo', icon: 'tag' },
@@ -2792,7 +2798,7 @@ function renderPeriod() {
   const box = $('#periodBox');
   if (App.page === 'home' || isOps(App.page)) { box.innerHTML = ''; return; }
   const tsel = hasTypes() && App.page !== 'toko' && !scopeOn() ? msel('typeF', 'Jenis toko', ['rg', 'bz', 'ot'].filter(t => storeCodes().some(c => sType(c) === t)).map(t => [t, TYPE_LABEL[t]]), String(App.ui.typeF || '').split(',').filter(Boolean)) : '';
-  if (['report', 'promo', 'omni', 'eac', 'lost', 'detention', 'health', 'growth', 'stok', 'transfer', 'ro', 'pica', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'ai'].includes(App.page)) { box.innerHTML = tsel; return; }
+  if (['report', 'promo', 'omni', 'eac', 'lost', 'detention', 'health', 'ssr', 'growth', 'stok', 'transfer', 'ro', 'pica', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'ai'].includes(App.page)) { box.innerHTML = tsel; return; }
   if (!App.lastDate || ['admin', 'settings', 'links', 'bm_target', 'bm_dinas', 'produk', 'wbr'].includes(App.page)) { box.innerHTML = ''; return; }
   const L = App.lastDate, cm = L.slice(0, 7);
   const months = Object.keys(App.index.sales).sort().reverse().filter(m => m !== cm);
@@ -2851,14 +2857,14 @@ function render() {
   }
   if (App.page === 'stok') App.page = 'transfer';
   if (BM_ONLY.includes(App.page) && !App.superAdmin) App.page = 'report';
-  if (!isOps(App.page) && App.page !== 'home' && !App.lastDate && !['admin', 'report', 'settings', 'lost', 'detention', 'health', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'bm_target', 'bm_dinas', 'links', 'ai', 'wbr', 'perf'].includes(App.page)) { App.page = srLast() ? 'report' : 'detention'; }
-  const NEED_STOCK = ['produk', 'transfer', 'ro', 'promostock', 'health', 'detention', 'pica', 'toko', 'stok', 'area', 'lost', 'settings'];
+  if (!isOps(App.page) && App.page !== 'home' && !App.lastDate && !['admin', 'report', 'settings', 'lost', 'detention', 'health', 'ssr', 'juknis', 'bc', 'omset', 'satr', 'sabo', 'bm_target', 'bm_dinas', 'links', 'ai', 'wbr', 'perf'].includes(App.page)) { App.page = srLast() ? 'report' : 'detention'; }
+  const NEED_STOCK = ['produk', 'transfer', 'ro', 'promostock', 'health', 'ssr', 'detention', 'pica', 'toko', 'stok', 'area', 'lost', 'settings'];
   if (NEED_STOCK.includes(App.page) && !App.stockLoaded && Object.keys(App.index.stock || {}).length) {
     view.innerHTML = '<div class="loading"><span class="spin"></span>Memuat data stok…</div>';
     const pg = App.page; loadStock().catch(e => { App.stockLoaded = true; toast('Data stok gagal dimuat: ' + (e.message || e.code)); }).then(() => { App.stockLoaded = true; if (App.page === pg) render(); });
     return;
   }
-  const fn = { perf: pagePerf, wbr: pageWbr, ai: pageAI, links: pageLinks, bm_target: pageBmTarget, bm_dinas: pageBmDinas, satr: v => pageSaBin(v, 'TR'), sabo: v => pageSaBin(v, 'BO'), area: pageArea, report: pageReport, trend: pageTrend, promo: pagePromo, omni: pageOmni, eac: pageEac, ra: pageRA, pareto: pagePareto, lost: pageLost, promostock: pagePromoStock, health: pageHealth, detention: pageDetention, growth: pageGrowth, transfer: pageTransfer, ro: pageRO, pica: pagePica, juknis: pageJuknis, home: pageHome, bc: pageBC, omset: pageOmset, ops_approval: pageApproval, ops_task: pageTask, ops_info: pageInfo, ops_ess: v => (typeof pageEss === 'function' ? pageEss(v) : (v.innerHTML = '<div class="loading"><span class="spin"></span>Memuat modul ESS…</div>', setTimeout(() => { if (App.page === 'ops_ess') render(); }, 500))), toko: pageStore, produk: pageProduct, stok: pageStock, admin: pageAdmin, settings: pageSettings }[App.page] || pageReport;
+  const fn = { perf: pagePerf, wbr: pageWbr, ai: pageAI, links: pageLinks, bm_target: pageBmTarget, bm_dinas: pageBmDinas, satr: v => pageSaBin(v, 'TR'), sabo: v => pageSaBin(v, 'BO'), area: pageArea, report: pageReport, trend: pageTrend, promo: pagePromo, omni: pageOmni, eac: pageEac, ra: pageRA, pareto: pagePareto, lost: pageLost, promostock: pagePromoStock, health: pageHealth, ssr: pageSsr, detention: pageDetention, growth: pageGrowth, transfer: pageTransfer, ro: pageRO, pica: pagePica, juknis: pageJuknis, home: pageHome, bc: pageBC, omset: pageOmset, ops_approval: pageApproval, ops_task: pageTask, ops_info: pageInfo, ops_ess: v => (typeof pageEss === 'function' ? pageEss(v) : (v.innerHTML = '<div class="loading"><span class="spin"></span>Memuat modul ESS…</div>', setTimeout(() => { if (App.page === 'ops_ess') render(); }, 500))), toko: pageStore, produk: pageProduct, stok: pageStock, admin: pageAdmin, settings: pageSettings }[App.page] || pageReport;
   try { fn(view); renderAsOf(); lockScopedSelects(view); if (App.page === 'admin') renderUsers(); if ((App.loadWarn || []).length) view.insertAdjacentHTML('afterbegin', `<div class="note" style="margin-bottom:14px">Sebagian data belum termuat (${esc(App.loadWarn.join(', '))}). Tekan <b>Muat ulang</b> di kanan atas untuk mencoba lagi.</div>`); } catch (e) { console.error(e); view.innerHTML = `<div class="empty-state"><h2>Halaman gagal ditampilkan</h2><p class="muted">${esc(e.message)}</p></div>`; }
 }
 
@@ -5227,6 +5233,8 @@ function uploadChecklist() {
     { n: 'Target Sales Member EAC', d: 'sheet Target EAC (bisa sekaligus Jan–Des)', s: st(has(App.eac[tm]), has(App.eac[m])), extra: lbl + (has(App.eac[tm]) ? ' sudah ada' : ' belum ada') },
     (() => { const R = (App.raTgt || {})[m] || {}, ids = Object.keys(R), nSt = new Set(ids.map(i => R[i].c)).size;
       return { n: 'Target tagging per head (RA)', d: 'file Breakdown Target HO atau template internal Jateng 01 · cukup bulan berjalan', s: st(ids.length > 0, false), extra: fmtMonth(m) + (ids.length ? ` sudah ada · ${ids.length} RA · ${nSt} toko` : ' belum ada') }; })(),
+    (() => { const ms = (App.phMeta && App.phMeta.ssrMonths) || [], ok = ms.includes(m);
+      return { n: 'Target SSR', d: 'sheet Target SSR (file yang sama dengan Target BS) · untuk menu SSR', s: st(ok, false), extra: fmtMonth(m) + (ok ? ' sudah ada' : ' belum ada') }; })(),
     (() => { const ms = (App.phMeta && App.phMeta.tgtMonths) || [], ok = ms.includes(m);
       return { n: 'Target barang sehat (BS)', d: 'sheet Target BS file HO (bisa sekaligus Jan–Des) · untuk Kesehatan Barang', s: st(ok, false), extra: fmtMonth(m) + (ok ? ' sudah ada' : ' belum ada') }; })(),
     ...(() => { const MI = App.mstInfo || {}, up = x => x && x.at ? ' · upload ' + fmtDateS(x.at.slice(0, 10)) : '';
@@ -5425,7 +5433,7 @@ const PRIO = { Tinggi: '🔥', Sedang: '⚡', Rendah: '🌿' };
 const APST = { Menunggu: ['⏳', 'or'], 'Proses Review': ['🔍', 'or'], Revisi: ['🔄', 'red'], Disetujui: ['✅', 'ok'], Ditolak: ['❌', 'red'] };
 /* ---------- beranda: pilih hub ---------- */
 /* ===== katalog menu: satu pintu untuk Store Management & Operational Hub ===== */
-const MENU_IC = { perf: '📊', wbr: '🗂️', ai: '✨', links: '🔗', bm_target: '🎯', bm_dinas: '🧾', omset: '💬', report: '🎯', trend: '📈', promo: '🏷️', omni: '🛒', eac: '👥', ra: '🧑‍💼', pareto: '📊', growth: '📅', produk: '👕', transfer: '🔁', ro: '📦', promostock: '💸', health: '🩺', detention: '🗄️', bc: '🔢', satr: '🚚', sabo: '📌', lost: '⚠️', pica: '💡', juknis: '🎁', admin: '⬆️', settings: '⚙️', ops_approval: '✅', ops_task: '📋', ops_info: '📢', ops_ess: '📝' };
+const MENU_IC = { perf: '📊', wbr: '🗂️', ai: '✨', links: '🔗', bm_target: '🎯', bm_dinas: '🧾', omset: '💬', report: '🎯', trend: '📈', promo: '🏷️', omni: '🛒', eac: '👥', ra: '🧑‍💼', pareto: '📊', growth: '📅', produk: '👕', transfer: '🔁', ro: '📦', promostock: '💸', health: '🩺', ssr: '⚖️', detention: '🗄️', bc: '🔢', satr: '🚚', sabo: '📌', lost: '⚠️', pica: '💡', juknis: '🎁', admin: '⬆️', settings: '⚙️', ops_approval: '✅', ops_task: '📋', ops_info: '📢', ops_ess: '📝' };
 const MENU_EXTRA = { perf: ['Ringkasan Performance', 'Penjualan, target harian, saran tindakan, produk & stok'], wbr: ['Ringkasan WBR', 'Bahan Weekly Business Review: task, approval, performance, inventory, PICA → PPT'], ai: ['Tanya AI', 'Tanya data penjualan, promo, stok & target ke AI'], links: ['Kumpulan Link', 'Link kerja daily, weekly, monthly & lainnya'], bm_target: ['Setting Target Store', 'Bagi target HO ke toko, adjust per toko, terapkan'], bm_dinas: ['Rekap Dinas', 'Transport bulanan & dinas luar kota dari foto nota'], lost: ['Lost Sales', 'Barang dicari customer tapi tidak tersedia'], pica: ['Analisa PICA', 'Cari masalah & tindakan perbaikan toko'], juknis: ['Info Promo', 'Buka website Promo Eigerindo'], admin: ['Kelola data', 'Upload data, akun & daftar toko'], settings: ['Pengaturan', 'Pengaturan dashboard'],
   ops_approval: ['Approval', 'Ajukan & pantau persetujuan BM'], ops_task: ['Task', 'Checklist tugas tiap toko'], ops_info: ['Informasi', 'Info & materi terbaru dari HO'], ops_ess: ['ESS Self Assessment', 'Self assessment RA saat briefing siang'] };
 const MENU_KW = { perf: 'ringkasan performance summary penjualan stok target harian kinerja saran', wbr: 'wbr weekly business review ppt presentasi meeting mingguan ringkasan performance', ai: 'ai tanya chat analisa growth efektivitas promo pertanyaan data', links: 'link url form daily weekly monthly sop lembur ipm vm sga memo materi', satr: 'sa tr satr transit bin plus minus', sabo: 'sa bo sabo booking bin', produk: 'artikel sku lokasi bin cek stok toko lain', omset: 'piket share omset per 2 jam sales report care', report: 'achievement target daily report pencapaian', ra: 'sales person karyawan upt basket tagging target per head', transfer: 'pindah stok antar toko', ro: 'order gudang ho repeat', detention: 'display gudang pajang', bc: 'stock opname so', ops_ess: 'briefing journey', ops_task: 'tugas checklist', ops_approval: 'pengajuan memo lembur', juknis: 'promo diskon', lost: 'kosong tidak ada stok' };
@@ -5433,7 +5441,7 @@ const MENU_KW = { perf: 'ringkasan performance summary penjualan stok target har
    4 kelompok besar, tiap kelompok dibagi beberapa bagian kecil. Semua 24 sub menu tetap ada. */
 const MENU_GROUPS = [
   { k: 'g_sales', t: 'Penjualan', icon: 'area', ic: '📊', d: 'Omset, target, tim, promo & channel', secs: [['Pantau & laporan', ['omset', 'report', 'wbr']], ['Analisa penjualan', ['trend', 'growth', 'pica']], ['Tim & member', ['ra', 'eac']], ['Promo & channel', ['juknis', 'promo', 'omni']]] },
-  { k: 'g_stock', t: 'Stok & Produk', icon: 'produk', ic: '📦', d: 'Produk, kelola stok, display & opname', secs: [['Produk', ['produk', 'pareto', 'health', 'lost']], ['Kelola stok', ['transfer', 'ro', 'promostock']], ['Display & opname', ['detention', 'bc']], ['Bin SA', ['satr', 'sabo']]] },
+  { k: 'g_stock', t: 'Stok & Produk', icon: 'produk', ic: '📦', d: 'Produk, kelola stok, display & opname', secs: [['Produk', ['produk', 'pareto', 'health', 'ssr', 'lost']], ['Kelola stok', ['transfer', 'ro', 'promostock']], ['Display & opname', ['detention', 'bc']], ['Bin SA', ['satr', 'sabo']]] },
   { k: 'g_ops', t: 'Operasional', icon: 'task', ic: '📋', d: 'Task, approval, informasi & ESS', secs: [['Tugas harian', ['ops_task', 'ops_approval']], ['Info & briefing', ['ops_info', 'ops_ess']], ['Link kerja', ['links']]] },
   { k: 'g_admin', t: 'Admin', icon: 'admin', ic: '⚙️', d: 'Kelola data & pengaturan', admin: 1, secs: [['Data & pengaturan', ['admin', 'settings']], ['Kerja BM', ['bm_target', 'bm_dinas']]] }
 ];
@@ -7660,7 +7668,8 @@ async function phSync(say, invItems, all) {
   for (const m of need) { i++; say(`Rekap penjualan ${fmtMonth(m)} untuk kesehatan barang (${i}/${need.length})…`); const d = await phMonthAgg(m); await withRetry(() => apiPost({ a: 'phm', m, ver: verOf(App.index.sales[m]), d })); }
   if (!App.stockLoaded) { try { await loadStock(); } catch (e) { } }
   App.ph = null; const PH = await phLoad(true), R = phCalc(PH, Object.keys(App.stock || {})), rows = {}; let date = '';
-  for (const c in R.per) { const X = R.per[c]; rows[c] = [X.n, X.ok, X.cnt.SL, X.cnt.L, X.cnt.CL, X.cnt.SW, X.cnt.DS]; if (X.D > date) date = X.D; }
+  let SR = null; try { const r0 = ssrRange(SSRP()); await ensureMonths(r0.from, r0.to); App.cache = {}; SR = ssrCalc(Object.keys(App.stock || {}), true).per; } catch (e) { }
+  for (const c in R.per) { const X = R.per[c]; rows[c] = [X.n, X.ok, X.cnt.SL, X.cnt.L, X.cnt.CL, X.cnt.SW, X.cnt.DS]; if (SR && SR[c]) rows[c].push(Math.round(SR[c].sv), Math.round(SR[c].sl)); if (X.D > date) date = X.D; }
   if (date && Object.keys(rows).length) { say('Menyimpan ringkasan harian kesehatan barang…'); await withRetry(() => apiPost({ a: 'phhist', date, rows })); }
   App.ph = null; App.phCalc = null;
 }
@@ -7842,6 +7851,104 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => { const t = e.target; if (!t || App.page !== 'health') return;
   if (t.id === 'phS') { App.ui.phS = t.value; render(); return; }
   if (t.id === 'phHo' && t.files && t.files[0]) phHoUpload(t.files[0]); });
+
+/* ================= SSR (Stock to Sales Ratio) =================
+   SSR = nilai stok (qty × harga) ÷ sales. %Ach = (Target SSR + toleransi) ÷ SSR aktual, maks 100% (sama dengan laporan HO, toleransi 2). */
+const SSR_DEF = { basis: 'r30', tol: 2, eiger: true };
+const SSRP = () => Object.assign({}, SSR_DEF, SET().ssr || {});
+const SSR_CATS = ['APPAREL', 'BAGS', 'ACCESSORIES', 'EQUIPMENT', 'FOOTWEAR', 'HEADWEAR'];
+const SSR_BASIS = { r30: 'Sales 30 hari terakhir', mtd: 'Sales bulan berjalan (diproyeksikan sebulan)', lm: 'Sales bulan lalu (penuh)' };
+function ssrRange(P) {
+  const L = App.lastDate || todayISO(), m = L.slice(0, 7);
+  if (P.basis === 'mtd') return { from: m + '-01', to: L, mult: dim(m) / Math.max(1, +L.slice(8)), label: '1–' + (+L.slice(8)) + ' ' + fmtMonth(m) + ' × ' + dim(m) + '/' + (+L.slice(8)) };
+  if (P.basis === 'lm') { const pm = addMonths(m, -1); return { from: pm + '-01', to: pm + '-' + pad(dim(pm)), mult: 1, label: fmtMonth(pm) }; }
+  return { from: addDays(L, -29), to: L, mult: 1, label: fmtDateS(addDays(L, -29)) + ' – ' + fmtDateS(L) };
+}
+function ssrCalc(codes, all) {
+  const P = SSRP(), R = ssrRange(P), per = {}, brOk = b => !P.eiger || !b || /EIGER/i.test(b);
+  const cc = new Map(), catOf = sku => { let k = cc.get(sku); if (k == null) { const it = mItem(phCw(sku)); k = String((it && it.l3) || artInfo(artOf(sku)).c3 || 'LAINNYA').toUpperCase(); cc.set(sku, k); } return k; };
+  for (const c of codes) { const S = App.stock[c]; if (!S || !S.items) continue; const X = per[c] = { c, D: S.date, sv: 0, sl: 0, cat: {} };
+    for (const sku in S.items) { const e = S.items[sku]; if (!(e[0] > 0) || !/^\d{12}$/.test(sku) || isPB(sku) || !brOk(e.length >= 7 ? e[6] : '')) continue;
+      const v = e[0] * (priceOfSku(sku) || 0), k = catOf(sku); X.sv += v; (X.cat[k] || (X.cat[k] = { sv: 0, sl: 0 })).sv += v; } }
+  const L = all ? App.lines.filter(l => l.d >= R.from && l.d <= R.to && lineOk(l) && salesOk(l)) : linesIn(R.from, R.to);
+  for (const l of L) { const X = per[l.s]; if (!X || !/^\d{12}$/.test(l.sku) || !brOk((App.sku[l.sku] || [])[4])) continue;
+    const v = VAL(l) * R.mult, k = catOf(l.sku); X.sl += v; (X.cat[k] || (X.cat[k] = { sv: 0, sl: 0 })).sl += v; }
+  for (const c in per) { const X = per[c]; X.ssr = X.sl > 0 ? X.sv / X.sl : null; for (const k in X.cat) { const y = X.cat[k]; y.ssr = y.sl > 0 ? y.sv / y.sl : null; } }
+  return { per, R, P };
+}
+const ssrAch = (t, a, tol) => a == null || !t ? null : Math.min(1, (t + tol) / a);
+function pageSsr(view) {
+  const P = SSRP(), R = ssrRange(P);
+  setHead('SSR · Stock to Sales Ratio', 'Nilai stok ÷ sales per toko & kategori · makin kecil makin sehat · target dari file Target SSR HO');
+  if (!Object.keys(App.stock || {}).length) { view.innerHTML = '<div class="empty-state"><h2>Stok belum ada</h2><p class="muted">Upload Export by Bin di Kelola data.</p></div>'; return; }
+  const tKey = (App.phMeta && App.phMeta.ssrAt) || '';
+  if (App.ssrT === undefined || App.ssrT === null || App.ssrTKey !== tKey) {
+    view.innerHTML = '<div class="loading"><span class="spin"></span>Memuat target SSR…</div>';
+    (tKey ? apiCached('phtgt:ssr', tKey, 'phtgt', { kind: 'ssr' }).then(r => r.tgt || false) : Promise.resolve(false)).then(t => { App.ssrT = t; App.ssrTKey = tKey; if (App.page === 'ssr') render(); }, () => { App.ssrT = false; App.ssrTKey = tKey; if (App.page === 'ssr') render(); });
+    return;
+  }
+  const need = []; for (let m = R.from.slice(0, 7); m <= R.to.slice(0, 7); m = addMonths(m, 1)) if (App.index.sales[m] && !App.loaded.has(m)) need.push(m);
+  if (need.length) { view.innerHTML = '<div class="loading"><span class="spin"></span>Memuat penjualan…</div>'; ensureMonths(R.from, R.to).then(() => { if (App.page === 'ssr') render(); }, loadFail); return; }
+  if (App.ssrH === undefined) { App.ssrH = null; api('phinfo').then(ix => ix.histAt ? apiCached('phhist', ix.histAt, 'phhist') : null).then(h => { App.ssrH = (h && h.hist) || {}; if (App.page === 'ssr') render(); }, () => { App.ssrH = {}; }); }
+  const codes = Object.keys(App.stock).filter(c => typeOk(c)), C = ssrCalc(codes), TG = App.ssrT || { st: {}, br: {} };
+  const D = codes.map(c => (App.stock[c] || {}).date).filter(Boolean).sort().pop() || '', mD = D.slice(0, 7);
+  const tgOf = c => ((TG.st || {})[c] || {})[mD] || null;
+  const rows = codes.map(c => C.per[c]).filter(Boolean).map(X => ({ c: X.c, name: sName(X.c), sv: X.sv, sl: X.sl, ssr: X.ssr, tg: tgOf(X.c), cat: X.cat })).map(r => ({ ...r, ach: ssrAch(r.tg, r.ssr, P.tol), ...Object.fromEntries(SSR_CATS.map(k => ['c_' + k, r.cat[k] ? r.cat[k].ssr : null])) }));
+  const tot = { sv: 0, sl: 0, cat: {} }; for (const r of rows) { tot.sv += r.sv; tot.sl += r.sl; for (const k in r.cat) { const y = tot.cat[k] || (tot.cat[k] = { sv: 0, sl: 0 }); y.sv += r.cat[k].sv; y.sl += r.cat[k].sl; } }
+  const ssrT = tot.sl ? tot.sv / tot.sl : null, allSel = !stPick().length && !App.ui.typeF && !scopeOn();
+  const wr = rows.filter(r => r.tg && r.sl), brT = allSel && (TG.br || {})[mD] ? TG.br[mD] : (wr.length ? wr.reduce((a, r) => a + r.tg * r.sl, 0) / wr.reduce((a, r) => a + r.sl, 0) : null);
+  const achB = ssrAch(brT, ssrT, P.tol), colA = a => a == null ? '#64748B' : a >= 1 ? '#15803D' : a >= .9 ? '#CA8A04' : '#B91C1C';
+  const x2 = v => v == null ? '–' : fmtX(v, 2), colS = (v, t) => v == null || !t ? '' : v <= t ? 'color:#15803D' : v <= t + P.tol ? 'color:#CA8A04' : 'color:#B91C1C';
+  const tile = (l, v, sub, bg) => `<div class="pt-tile" ${bg ? `style="background:${bg}"` : ''}><span>${l}</span><b>${v}</b><small>${sub || ''}</small></div>`;
+  const catT = SSR_CATS.filter(k => tot.cat[k]);
+  const hist = Object.keys(App.ssrH || {}).sort().slice(-60).filter(d => codes.some(c => ((App.ssrH[d] || {})[c] || []).length >= 9));
+  view.innerHTML = `<div class="stack ssr">
+    <div class="filters" style="margin:0">${stSel('ssrStore', stBase())}<span class="small muted">stok per ${esc(fmtDate(D))} · ${esc(SSR_BASIS[P.basis] || '')}: ${esc(R.label)}</span></div>
+    <div class="pt-tiles ssr-tiles">
+      ${tile('SSR Total', x2(ssrT), 'nilai stok ÷ sales', '#0B1B4A')}
+      ${tile('Target SSR · %Ach', fmtPct(achB, 1), `target ${x2(brT)} · ${esc(fmtMonth(mD))}`, colA(achB))}
+      ${tile('Nilai stok', fmtRpS(tot.sv), fmtN(rows.length) + ' toko')}
+      ${tile('Sales', fmtRpS(tot.sl), esc(SSR_BASIS[P.basis] || '').replace('Sales ', ''))}
+      ${catT.map(k => tile(k, x2(tot.cat[k].sl ? tot.cat[k].sv / tot.cat[k].sl : null), 'stok ' + fmtRpS(tot.cat[k].sv), '#334155')).join('')}
+    </div>
+    <section class="card"><div class="card-h"><h3>SSR per toko</h3><span class="small muted">angka hijau ≤ target · kuning ≤ target + ${fmtX(P.tol, 1)} · merah di atasnya</span></div>
+      <div class="gw-colt">${tbl('ssrSt', { rows, sort: { k: 'ach', dir: 'asc' }, limit: 40, empty: 'Belum ada data.', cols: [
+        { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
+        ...catT.map((k, i) => ({ k: 'c_' + k, label: k, r: 1, cls: 'gw-c1' + (i ? '' : ' gw-s'), h: r => `<span style="${colS(r['c_' + k], r.tg)}">${x2(r['c_' + k])}</span>` })),
+        { k: 'tg', label: 'Target SSR', r: 1, cls: 'gw-c2 gw-s', h: r => r.tg ? x2(r.tg) : '<span class="muted">–</span>' },
+        { k: 'ssr', label: 'SSR Total', r: 1, cls: 'gw-c2', h: r => `<b style="${colS(r.ssr, r.tg)}">${x2(r.ssr)}</b>` },
+        { k: 'ach', label: '% Ach', r: 1, cls: 'gw-c2', h: r => r.ach == null ? '<span class="muted small">tidak tertagih</span>' : `<b style="color:${colA(r.ach)}">${fmtPct(r.ach, 1)}</b><div class="perf-mini" style="margin-left:auto"><i style="width:${Math.round(r.ach * 100)}%;background:${colA(r.ach)}"></i></div>` },
+        { k: 'sv', label: 'Nilai stok', r: 1, cls: 'gw-c4 gw-s', h: r => fmtRpS(r.sv) }, { k: 'sl', label: 'Sales', r: 1, cls: 'gw-c4', h: r => fmtRpS(r.sl) }] })}</div></section>
+    <div class="perf-2">
+      <section class="card"><div class="card-h"><h3>Per kategori (MC Lv3)</h3></div>${tbl('ssrMc', { rows: Object.keys(tot.cat).map(k => ({ k, sv: tot.cat[k].sv, sl: tot.cat[k].sl, ssr: tot.cat[k].sl ? tot.cat[k].sv / tot.cat[k].sl : null, sh: tot.sv ? tot.cat[k].sv / tot.sv : null })), sort: { k: 'ssr', dir: 'desc' }, limit: 12, cols: [
+        { k: 'k', label: 'MC Lv3', h: r => `<b>${esc(r.k)}</b>` }, { k: 'ssr', label: 'SSR', r: 1, h: r => `<b style="${colS(r.ssr, brT)}">${x2(r.ssr)}</b>` }, { k: 'sv', label: 'Nilai stok', r: 1, h: r => fmtRpS(r.sv) }, { k: 'sh', label: 'Porsi stok', r: 1, h: r => fmtPct(r.sh, 1) }, { k: 'sl', label: 'Sales', r: 1, h: r => fmtRpS(r.sl) }] })}</section>
+      <section class="card"><div class="card-h"><h3>Tren SSR Total</h3><span class="small muted">per tanggal stok</span></div>${hist.length > 1 ? '<div class="chart-box" style="height:240px"><canvas id="ssrTr"></canvas></div>' : `<p class="small muted">${App.ssrH == null ? 'Memuat…' : 'Riwayat mulai tercatat setiap upload Item DSR / Export by Bin. Grafik muncul setelah ada 2 tanggal.'}</p>`}</section>
+    </div>
+    ${ssrParamCard(P)}
+  </div>`;
+  const cv = $('#ssrTr');
+  if (cv && typeof Chart !== 'undefined') { const pts = hist.map(d => { let a = 0, b = 0; for (const c of codes) { const x = (App.ssrH[d] || {})[c]; if (x && x.length >= 9) { a += x[7]; b += x[8]; } } return b ? +(a / b).toFixed(2) : null; });
+    App.charts.push(new Chart(cv, { type: 'line', data: { labels: hist.map(d => fmtDateS(d)), datasets: [{ label: 'SSR', data: pts, borderColor: '#7A4FB5', backgroundColor: '#7A4FB5', tension: .25, pointRadius: 2, borderWidth: 2 }, { label: 'Target', data: hist.map(d => +(((allSel && (TG.br || {})[d.slice(0, 7)]) || brT || 0)).toFixed(2)), borderColor: '#0F3192', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.5 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } }, scales: { x: { grid: { display: false } } } } })); }
+}
+function ssrParamCard(P) {
+  const A = App.admin;
+  return `<section class="card ph-param"><div class="card-h"><h3>⚙️ Cara hitung SSR</h3><span class="small muted">${A ? 'bisa diubah admin' : 'diatur admin'}</span></div>
+    <div class="ph-pgrid"><div><ul class="ph-ul small">
+      <li><b>SSR</b> = nilai stok ÷ sales. Nilai stok = qty stok (Export by Bin, tanpa damage & paper bag) × harga Master Artikel.</li>
+      <li><b>Sales</b> = ${esc(SSR_BASIS[P.basis] || '')} dari Item DSR (${isNet() ? 'netto' : 'gross'}).</li>
+      <li><b>%Ach</b> = (Target SSR + toleransi ${fmtX(P.tol, 1)}) ÷ SSR aktual, maksimal 100% — sama dengan laporan SSR HO. Toko tanpa target/sales: "tidak tertagih".</li>
+      <li><b>Target SSR</b> per toko per bulan dari sheet <b>Target SSR</b> (bagian TO BE / SSR Plan), diupload di Kelola data. Target branch memakai baris branch bila semua toko dipilih.</li>
+      <li>Per kategori dihitung per MC Lv3 (Apparel, Bags, Accessories, Equipment, Footwear, Headwear)${P.eiger ? '; hanya brand EIGER' : ''}.</li></ul></div>
+      <div>${A ? `<div class="ph-inputs"><label class="ph-in"><span>Sales pembagi</span><select class="inp" id="ssrBasis">${Object.keys(SSR_BASIS).map(k => `<option value="${k}" ${P.basis === k ? 'selected' : ''}>${esc(SSR_BASIS[k])}</option>`).join('')}</select></label>
+        <label class="ph-in"><span>Toleransi %Ach (ditambah ke target)</span><input type="number" class="inp" id="ssrTol" value="${esc(P.tol)}" step="0.1" min="0"></label></div>
+        <div class="ph-chk"><label><input type="checkbox" id="ssrEiger" ${P.eiger ? 'checked' : ''}> Hanya brand EIGER</label></div>
+        <div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm pri" id="ssrSave">Simpan</button><button class="btn sm" id="ssrReset">Kembalikan default</button></div>` : ''}</div></div></section>`;
+}
+document.addEventListener('click', e => { const t = e.target; if (!t || App.page !== 'ssr') return;
+  if (t.id === 'ssrReset') { saveSettings({ ssr: Object.assign({}, SSR_DEF) }, 'Pengaturan SSR dikembalikan'); return; }
+  if (t.id === 'ssrSave') { const tol = Number(($('#ssrTol') || {}).value); if (!isFinite(tol) || tol < 0) { toast('Toleransi harus angka ≥ 0'); return; }
+    saveSettings({ ssr: { basis: ($('#ssrBasis') || {}).value || 'r30', tol, eiger: !!($('#ssrEiger') || {}).checked } }, 'Pengaturan SSR disimpan'); } });
 function pagePerf(view) {
   { const e = perfEnd(); setHead('Ringkasan Performance', (scopeOn() ? 'Toko ' + sName(App.ui.scope) : 'Branch Jateng 01 · semua toko') + (e ? ` · periode 1–${+e.slice(8)} ${fmtMonth(e.slice(0, 7))}${App.period.mode === 'range' || App.period.mode === 'day' ? ' (MTD s/d tanggal terpilih)' : ''}` : '') + ' · penjualan, target harian, saran tindakan, produk & stok'); }
   const key = (scopeOn() ? App.ui.scope : 'all') + '|' + perfEnd() + '|' + (App.ui.typeF || '');
@@ -8325,6 +8432,8 @@ function renderPending() {
     }
     if (p.kind === 'BST') { const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
       return `<div class="pend-i"><span class="k" style="background:#15803D;color:#fff">Target barang sehat</span><div><div class="f">${esc(p.file)}</div><div class="d">${p.n} toko · ${ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '–'}${p.brL && Object.keys(p.branch).length ? ' · target branch ' + esc(p.brL) : ''}${p.miss.length ? ` · <b style="color:var(--warn)">${p.miss.length} toko tidak ada di file</b> (${p.miss.map(c => esc(sName(c))).join(', ')}) → pakai target default` : ''}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`; }
+    if (p.kind === 'SST') { const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
+      return `<div class="pend-i"><span class="k" style="background:#7A4FB5;color:#fff">Target SSR</span><div><div class="f">${esc(p.file)}</div><div class="d">${p.n} toko · ${ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '–'}${p.brL && Object.keys(p.branch).length ? ' · target branch ' + esc(p.brL) : ''}${p.miss.length ? ` · <b style="color:var(--warn)">${p.miss.length} toko tanpa target</b> (${p.miss.map(c => esc(sName(c))).join(', ')})` : ''}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`; }
     if (p.kind === 'PPH') return `<div class="pend-i"><span class="k" style="background:#0F3192;color:#fff">Product Performance HO</span><div><div class="f">${esc(p.file)}</div><div class="d">${fmtN(p.all)} baris dibaca · ${fmtN(p.n)} SKU untuk ${p.stores} toko Hub · tanggal ${esc(fmtDate(p.date))}</div></div><button class="btn sm" data-rmp="${i}">Hapus</button></div>`;
     if (p.kind === 'WGT') {
       const warn = p.days !== dim(p.month) ? ` <b style="color:var(--warn)">hanya ${p.days} dari ${dim(p.month)} hari</b>` : '';
@@ -8584,6 +8693,12 @@ async function saveAll() {
       const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
       logs.push({ id: uid(), scope: {}, at: now, kind: 'BST', file: p.file, stores: p.n, info: 'target barang sehat ' + (ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '') });
     }
+    for (const p of items.filter(p => p.kind === 'SST')) {
+      say('Menyimpan target SSR…');
+      await withRetry(() => apiPost({ a: 'phtgt', kind: 'ssr', data: p.data, branch: p.branch, file: p.file }));
+      const ms = [...new Set(Object.values(p.data).flatMap(o => Object.keys(o)))].sort();
+      logs.push({ id: uid(), scope: {}, at: now, kind: 'SST', file: p.file, stores: p.n, info: 'target SSR ' + (ms.length ? fmtMonth(ms[0]) + ' – ' + fmtMonth(ms[ms.length - 1]) : '') });
+    }
     for (const p of items.filter(p => p.kind === 'PPH')) {
       say('Menyimpan Product Performance HO…');
       await withRetry(() => apiPost({ a: 'phho', date: p.date, file: p.file, st: p.st }));
@@ -8591,7 +8706,7 @@ async function saveAll() {
       if (k) await withRetry(() => apiPost({ a: 'phseen', add }));
       logs.push({ id: uid(), scope: {}, at: now, kind: 'PPH', file: p.file, stores: p.stores, info: 'Product Performance HO ' + fmtDate(p.date) + ', ' + fmtN(p.n) + ' SKU' });
     }
-    if (items.some(p => p.kind === 'BST' || p.kind === 'PPH')) { App.ph = null; App.phCalc = null; }
+    if (items.some(p => p.kind === 'BST' || p.kind === 'PPH' || p.kind === 'SST')) { App.ph = null; App.phCalc = null; App.ssrT = null; }
     /* --- bobot harian --- */
     for (const p of items.filter(p => p.kind === 'WGT')) {
       say('Menyimpan bobot harian…');
@@ -8815,7 +8930,7 @@ function settingsChange(t) {
 /* ================= navigasi & event ================= */
 /* ---------- alamat link per menu (#/nama-menu) ---------- */
 const SLUG = { satr: 'sa-tr', sabo: 'sa-bo', report: 'monitoring-sales', trend: 'sales-trend', promo: 'kontribusi-promo', omni: 'omnichannel', eac: 'sales-member-eac', ra: 'ra-performance', pareto: 'product-pareto', growth: 'growth', toko: 'per-toko',
-  produk: 'produk', transfer: 'saran-transfer', ro: 'saran-repeat-order', promostock: 'stok-dcnp-smds', health: 'kesehatan-barang', detention: 'detention-stock', lost: 'lost-sales', pica: 'analisa-pica', juknis: 'promo', admin: 'kelola-data', settings: 'pengaturan', home: 'home', bc: 'blind-counting', omset: 'share-omset', ops_approval: 'ops/approval', ops_task: 'ops/task', ops_info: 'ops/informasi', ops_ess: 'ops/ess' };
+  produk: 'produk', transfer: 'saran-transfer', ro: 'saran-repeat-order', promostock: 'stok-dcnp-smds', health: 'kesehatan-barang', ssr: 'ssr', detention: 'detention-stock', lost: 'lost-sales', pica: 'analisa-pica', juknis: 'promo', admin: 'kelola-data', settings: 'pengaturan', home: 'home', bc: 'blind-counting', omset: 'share-omset', ops_approval: 'ops/approval', ops_task: 'ops/task', ops_info: 'ops/informasi', ops_ess: 'ops/ess' };
 const PAGE_OF = Object.fromEntries(Object.entries(SLUG).map(([k, v]) => [v, k]));
 function hashFor() { const sl = SLUG[App.page] || 'monitoring-sales'; return '#/' + sl + (App.page === 'toko' && App.ui.store ? '/' + App.ui.store : ''); }
 function applyHash() {

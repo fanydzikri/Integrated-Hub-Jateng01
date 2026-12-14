@@ -1296,7 +1296,7 @@ function detectSheet(rows, fileName) {
     if ((h.includes('kodesite') || h.includes('sitecode') || h.includes('kodetoko')) && h.filter(x => MON_KEY[x.slice(0, 3)] && /^[a-z]{3,9}\d{0,4}$/.test(x) && !/^(offline|eiger|total)$/.test(x)).length >= 1 && !h.includes('offline')) return parseEac(rows, i, h, fileName);
     if (h.some(x => x.includes('endlessaisle')) && h.some(x => x.includes('taxinvoice') || x.includes('easap') || x.includes('eigerindovoucher'))) return parseOmni(rows, i, h, fileName);
     if (h.includes('sitecode')) return parseTarget(rows, i, h, fileName);
-    if (h.includes('orderno') && h.includes('skucode')) return parseDSR(rows, i, h, fileName);
+    if ((h.includes('orderno') || h.includes('ordernumber')) && (h.includes('skucode') || h.includes('skunumber')) && (h.includes('orderdate') || h.includes('transactiondate'))) return parseDSR(rows, i, h, fileName);
     if (h.includes('bincode') && h.includes('skucode') && h.includes('totalqty')) return parseInv(rows, i, h, fileName);
   }
   return null;
@@ -1477,14 +1477,14 @@ async function mstSave(k, obj, info, say) {
 }
 function parseDSR(rows, hi, h, fileName) {
   const C = {
-    o: colIdx(h, 'orderno', 'ordernumber'), dt: colIdx(h, 'orderdate', 'transactiondate'), sku: colIdx(h, 'skucode', 'sku'),
-    name: colIdx(h, 'skuname', 'itemname'), c3: colIdx(h, 'categorylv3', 'categorylevel3'), c4: colIdx(h, 'categorylv4', 'categorylevel4'),
-    loc: colIdx(h, 'location'), q: colIdx(h, 'quantity', 'qty'), sp: colIdx(h, 'salesperson', 'salesman'),
+    o: colIdx(h, 'orderno', 'ordernumber'), dt: colIdx(h, 'orderdate', 'transactiondate'), sku: colIdx(h, 'skucode', 'skunumber', 'sku'),
+    name: colIdx(h, 'skuname', 'itemname'), c3: colIdx(h, 'categorylv3', 'categorylevel3', 'categorylevelthree'), c4: colIdx(h, 'categorylv4', 'categorylevel4', 'categorylevelfour'),
+    loc: colIdx(h, 'location'), lc: colIdx(h, 'loccode', 'locationcode', 'sitecode'), ln: colIdx(h, 'locname', 'locationname', 'sitename'), q: colIdx(h, 'quantity', 'qty', 'orderqty'), sp: colIdx(h, 'salesperson', 'salesman'),
     g: colIdx(h, 'grossamount', 'grosssales'), n: colIdx(h, 'netamount', 'netsales'), st: colIdx(h, 'billstatus', 'status'), ty: colIdx(h, 'transactiontype', 'type'),
     br: colIdx(h, 'brand'), pn: colIdx(h, 'promotionname', 'promoname'), pv: colIdx(h, 'promotionvalue', 'promovalue'),
-    inv: colIdx(h, 'invoiceno'), sprc: colIdx(h, 'saleprice'), oa: colIdx(h, 'orderamount'), cv: colIdx(h, 'couponvalue'), cc: colIdx(h, 'couponcode'),
-    cd: colIdx(h, 'coupondescription'), cr: colIdx(h, 'couponremarks'), ed: colIdx(h, 'employeediscount'), lp: colIdx(h, 'loyaltypoint'),
-    da: colIdx(h, 'discountamount'), sc: colIdx(h, 'shippingcost'), sd: colIdx(h, 'shippingdiscount'), cn: colIdx(h, 'customername', 'namacustomer', 'namapelanggan')
+    inv: colIdx(h, 'invoiceno', 'invoicenumber'), sprc: colIdx(h, 'saleprice', 'salesprice'), oa: colIdx(h, 'orderamount'), cv: colIdx(h, 'couponvalue'), cc: colIdx(h, 'couponcode'),
+    cd: colIdx(h, 'coupondescription', 'coupondesc'), cr: colIdx(h, 'couponremarks'), ed: colIdx(h, 'employeediscount'), lp: colIdx(h, 'loyaltypoint'),
+    da: colIdx(h, 'discountamount', 'discountamounts'), sc: colIdx(h, 'shippingcost'), sd: colIdx(h, 'shippingdiscount'), cn: colIdx(h, 'customername', 'namacustomer', 'namapelanggan')
   };
   const tx = (r, i) => i >= 0 ? String(r[i] ?? '').trim() : '', nx = (r, i) => i >= 0 ? numV(r[i]) : 0;
   if (C.o < 0 || C.dt < 0 || C.sku < 0 || C.q < 0 || (C.n < 0 && C.g < 0)) throw new Error('Kolom wajib Item DSR tidak lengkap (Order No, Order Date, SKU Code, Quantity, Net Amount).');
@@ -1496,7 +1496,9 @@ function parseDSR(rows, hi, h, fileName) {
     const o = r[C.o]; if (o == null || String(o).trim() === '') continue;
     const st = C.st >= 0 ? String(r[C.st] ?? '').trim().toLowerCase() : '';
     const dt = parseDateTime(r[C.dt]); if (!dt) { skipped++; continue; }
-    const loc = (C.loc >= 0 ? parseLoc(r[C.loc]) : null) || headLoc;
+    /* format DSR baru (CARE/BigQuery): kode & nama toko di kolom terpisah (loccode, locname); nama toko di file terpotong, jadi pakai nama yang sudah ada di Hub */
+    const lcv = C.lc >= 0 ? String(r[C.lc] ?? '').trim().replace(/\.0$/, '') : '';
+    const loc = (C.loc >= 0 ? parseLoc(r[C.loc]) : null) || (lcv ? { code: lcv, name: (App.stores && App.stores[lcv] && (App.stores[lcv].name || App.stores[lcv].n)) || (C.ln >= 0 ? String(r[C.ln] ?? '').replace(/\s+/g, ' ').trim() : lcv) } : null) || headLoc;
     if (!loc) { skipped++; continue; }
     const sku = String(r[C.sku] ?? '').trim(); if (!sku) { skipped++; continue; }
     const S = stores[loc.code] || (stores[loc.code] = { code: loc.code, name: loc.name, lines: [], meta: {} });

@@ -1166,6 +1166,11 @@ body.shot .pr-tabs{display:none!important}
 .pc-mon td.pc-d,.pc-mon th.pc-d{min-width:46px;font-size:12px;padding-left:4px;padding-right:4px}
 .pc-mon td.ok{background:#DCFCE7;color:#14532D;font-weight:700}.pc-mon td.bad{background:#FEE2E2;color:#991B1B;font-weight:700}.pc-mon td.pre{color:#94A3B8}.pc-mon td.no{color:#94A3B8}
 body.shot .pc-tabs{display:none!important}
+
+.pc-fg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:900px){.pc-fg{grid-template-columns:1fr 1fr}}
+.pc-f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.pc-f .inp{height:44px;font-size:18px;font-weight:700;text-align:right}.pc-f small{font-size:11.5px}
+.pc-res{background:#F1F5FF;border-radius:12px;padding:8px 12px;justify-content:center}.pc-res b{font-size:20px;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -1982,7 +1987,7 @@ async function loadAll(opt) {
   App.overrides = M.overrides || {};
   App.weights = M.weights || {};
   App.index = M.index || {}; App.index.sales = App.index.sales || {}; App.index.stock = App.index.stock || {};
-  App.stores = M.stores || {}; App.phMeta = M.phIdx || null;
+  App.stores = M.stores || {}; App.phMeta = M.phIdx || null; App.commits = M.commits || {};
   App.tgtDetail = M.targets || {}; App.tgtBasis = M.tgtBasis || 'total'; App.targets = targetsFromDetail();
   App.pendingUsers = M.pendingUsers || 0;
   App.omni = M.omni || {}; App.eac = M.eac || {}; App.hoInfo = M.hoInfo || null; App.juknis = M.juknis || {}; App.bc = M.bc || []; App.aiReady = !!M.aiReady;
@@ -2751,6 +2756,10 @@ function ntItems() {
   for (const a of H.approval || []) {
     if (st ? (a.store === st && a.status === 'Revisi') : (App.admin && ['Menunggu', 'Proses Review'].includes(a.status)))
       out.push({ k: 'approval', od: a.status === 'Revisi', sort: '2' + (a.created || ''), t: a.jenis || 'Pengajuan', ic: (APST[a.status] || ['📝'])[0], sub: (st ? 'Approval perlu revisi' : hubName(a.store) + ' · ' + a.status) + (a.remarks ? ' · ' + a.remarks : '') }); }
+  /* komitmen harian PICA bulan ini: toko yang belum isi / BM yang perlu menyetujui */
+  { const m = (repLast() || today).slice(0, 7), CM = pcCommit(m);
+    if (st && !CM[st]) out.push({ k: 'pica', od: false, sort: '1', t: 'Isi komitmen harian ' + fmtMonth(m), ic: '🎯', sub: 'transaksi/hari, basket & UPT untuk capai target (menu Analisa PICA › Rencana & komitmen)' });
+    if (!st && App.admin) { const p = Object.keys(CM).filter(c => CM[c].ok === false); if (p.length) out.push({ k: 'pica', od: false, sort: '2', t: p.length + ' komitmen toko menunggu persetujuan', ic: '🎯', sub: p.slice(0, 4).map(c => sName(c)).join(', ') + (p.length > 4 ? '…' : '') }); } }
   return out.sort((a, b) => a.sort.localeCompare(b.sort));
 }
 function ntRender() {
@@ -2772,7 +2781,7 @@ async function ntLoad(force) {
 document.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest) return;
   if (t.closest('#ntBell')) { const p = $('#ntPop'); p.hidden = !p.hidden; if (!p.hidden) { ntRender(); ntLoad(Date.now() - Date.parse(App.hubAt || 0) > 120000); } return; }
-  const g = t.closest('[data-ntgo]'); if (g) { $('#ntPop').hidden = true; openMenu(g.dataset.ntgo === 'approval' ? 'ops_approval' : 'ops_task'); return; }
+  const g = t.closest('[data-ntgo]'); if (g) { $('#ntPop').hidden = true; if (g.dataset.ntgo === 'pica') { App.ui.pcTab = 'plan'; openMenu('pica'); return; } openMenu(g.dataset.ntgo === 'approval' ? 'ops_approval' : 'ops_task'); return; }
   const p = $('#ntPop'); if (p && !p.hidden && !t.closest('#ntWrap')) p.hidden = true;
 });
 setInterval(() => { if (App.user && document.visibilityState === 'visible') ntLoad(true); }, 5 * 60 * 1000);
@@ -5090,13 +5099,15 @@ function pcStats(D, vk) {
   }
   return S;
 }
-const pcCommit = m => ((SET().commit || {})[m]) || {};
+const pcCommit = m => Object.assign({}, ((SET().commit || {})[m]) || {}, ((App.commits || {})[m]) || {});
+/* admin/BM boleh isi semua toko; akun toko hanya tokonya sendiri */
+const pcCanEdit = c => App.admin || ((App.user || {}).role === 'toko' && String((App.user || {}).store) === String(c));
 function pcPlanRows(D, R, vk) {
   const m = D.slice(0, 7), day = +D.slice(8), rem = dim(m) - day, S = pcStats(D, vk), CM = pcCommit(m);
   return R.rows.filter(r => r.T).map(r => {
     const x = S[r.c] || { v: 0, q: 0, trx: new Set() }, n = x.trx.size, sDay = x.v / day, tDay = n / day, bs = n ? x.v / n : 0, upt = n ? x.q / n : 0, asp = x.q ? x.v / x.q : 0;
     const gap = Math.max(0, r.T - x.v), need = rem > 0 ? gap / rem : 0, f = sDay > 0 && need > 0 ? need / sDay : 1, k = Math.sqrt(f);
-    const sug = need > 0 && n ? { t: tDay * k, b: bs * k, u: upt * k } : { t: tDay, b: bs, u: upt };
+    const sug = need > sDay && n ? { t: tDay * k, b: bs * k, u: upt * k } : { t: tDay, b: bs, u: upt };
     const cm = CM[r.c] || null, proj = cm ? cm.t * cm.b : null;
     return { c: r.c, name: sName(r.c), T: r.T, mtd: x.v, cAch: r.cAch, ach: r.T ? x.v / r.T : null, rem, gap, need, sDay, tDay, bs, upt, asp, sug, cm, proj, pAch: r.T && proj != null ? (x.v + proj * rem) / r.T : null };
   });
@@ -5106,36 +5117,43 @@ function pcTabs(U) {
   return `<div class="seg pc-tabs" role="tablist" aria-label="Tampilan PICA"><button data-pct="ana" class="${t === 'ana' ? 'on' : ''}">Analisa PICA</button><button data-pct="plan" class="${t === 'plan' ? 'on' : ''}">Rencana & komitmen</button><button data-pct="mon" class="${t === 'mon' ? 'on' : ''}">Monitoring komitmen harian</button></div>`;
 }
 function pcPlanView(D, R, vk, sc) {
-  const m = D.slice(0, 7), A = App.admin, rows = pcPlanRows(D, R, vk).filter(r => !sc || r.c === sc).sort((a, b) => (a.ach || 0) - (b.ach || 0));
+  const m = D.slice(0, 7), A = App.admin, anyEd = A || pcCanEdit(sc), rows = pcPlanRows(D, R, vk).filter(r => !sc || r.c === sc).sort((a, b) => (a.ach || 0) - (b.ach || 0));
   const draft = App.ui.pcDraft && App.ui.pcDraft.m === m ? App.ui.pcDraft.v : {};
   const val = (r, k) => draft[r.c] && draft[r.c][k] != null ? draft[r.c][k] : r.cm ? r.cm[k] : '';
   const tot = rows.reduce((a, r) => { a.T += r.T; a.mtd += r.mtd; a.gap += r.gap; a.need += r.need; a.sDay += r.sDay; a.tDay += r.tDay; a.proj += r.proj || 0; a.nc += r.cm ? 1 : 0; return a; }, { T: 0, mtd: 0, gap: 0, need: 0, sDay: 0, tDay: 0, proj: 0, nc: 0 });
   const rem = rows.length ? rows[0].rem : 0, achT = tot.T ? tot.mtd / tot.T : null;
   const rpF = v => v == null || v === '' ? '–' : 'Rp ' + fmtN(Math.round(+v)), rp = rpF, x2 = v => v == null || v === '' ? '–' : fmtX(+v, 2), n0 = v => v == null || v === '' ? '–' : fmtN(Math.round(v));
-  const inp = (r, k, step) => A ? `<input class="inp pc-in" type="number" min="0" step="${step}" data-cm="${esc(r.c)}|${k}" value="${val(r, k) === '' ? '' : (k === 'u' ? (+val(r, k)).toFixed(2) : Math.round(val(r, k)))}">` : (k === 'b' ? rp(val(r, k)) : k === 'u' ? x2(val(r, k)) : n0(val(r, k)));
+  const formMode = !!sc && !A && pcCanEdit(sc) && rows.length === 1;
+  const inp = (r, k, step) => pcCanEdit(r.c) && !formMode ? `<input class="inp pc-in" type="number" min="0" step="${step}" data-cm="${esc(r.c)}|${k}" value="${val(r, k) === '' ? '' : (k === 'u' ? (+val(r, k)).toFixed(2) : Math.round(val(r, k)))}">` : (k === 'b' ? rp(val(r, k)) : k === 'u' ? x2(val(r, k)) : n0(val(r, k)));
   const pAch = r => { const c = draft[r.c] ? Object.assign({}, r.cm || {}, draft[r.c]) : r.cm; if (!c || !c.t || !c.b) return null; return { p: c.t * c.b, a: r.T ? (r.mtd + c.t * c.b * r.rem) / r.T : null, chk: c.u && r.asp ? c.b / (c.u * r.asp) : null }; };
   const colA = a => a == null ? '' : a >= 1 ? 'color:#15803D' : a >= .95 ? 'color:#CA8A04' : 'color:#B91C1C';
   return `<div class="pt-tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
       <div class="pt-tile" style="background:#0B1B4A"><span>Target bulan ${esc(fmtMonth(m))}</span><b>${rpF(tot.T)}</b><small>MTD ${rpF(tot.mtd)} · ${fmtPct(achT, 1)}</small></div>
       <div class="pt-tile" style="background:${tot.gap > 0 ? '#C0392B' : '#13806F'}"><span>Sisa target</span><b>${tot.gap > 0 ? rpF(tot.gap) : 'Tercapai'}</b><small>${rem} hari tersisa (setelah ${esc(fmtDateS(D))})</small></div>
-      <div class="pt-tile"><span>Butuh rata-rata sales / hari</span><b>${rem > 0 ? rpF(tot.need) : '–'}</b><small>sekarang ${rpF(tot.sDay)}/hari (${tot.sDay ? fmtPct(tot.need / tot.sDay - 1, 0) : '–'} lebih tinggi)</small></div>
+      <div class="pt-tile"><span>Butuh rata-rata sales / hari</span><b>${rem > 0 ? rpF(tot.need) : '–'}</b><small>sekarang ${rpF(tot.sDay)}/hari${tot.sDay && tot.need > tot.sDay ? ' (perlu naik ' + fmtPct(tot.need / tot.sDay - 1, 0) + ')' : ' · sudah cukup, pertahankan'}</small></div>
       <div class="pt-tile"><span>Komitmen terisi</span><b>${tot.nc} / ${rows.length}</b><small>${tot.nc ? 'proyeksi ' + rpF(tot.proj) + '/hari' : 'belum ada komitmen'}</small></div></div>
+    ${formMode ? (() => { const r = rows[0], P = pAch(r), fld = (k, lbl, step, sg, sgTxt) => `<label class="pc-f"><span>${lbl}</span><input class="inp" type="number" min="0" step="${step}" data-cm="${esc(r.c)}|${k}" value="${val(r, k) === '' ? '' : (k === 'u' ? (+val(r, k)).toFixed(2) : Math.round(val(r, k)))}"><small>saran ${sgTxt} · sekarang ${k === 't' ? fmtX(r.tDay, 1) : k === 'b' ? rpF(r.bs) : fmtX(r.upt, 2)}</small></label>`;
+      return `<section class="card pc-form"><div class="card-h"><h3>🎯 Komitmen harian ${esc(r.name)} · ${esc(fmtMonth(m))}</h3><span class="small muted">${r.cm ? (r.cm.ok === false ? '<b style="color:#C2410C">menunggu persetujuan BM</b>' : '<b style="color:#15803D">disetujui BM</b>') : '<b style="color:#B91C1C">belum diisi</b>'}</span></div>
+        <p class="small" style="margin:0 0 10px">Untuk capai target bulan, toko perlu rata-rata <b>${rpF(r.need)}</b>/hari selama ${r.rem} hari tersisa (sekarang ${rpF(r.sDay)}/hari). Isi angka yang sanggup dicapai tim setiap hari:</p>
+        <div class="pc-fg">${fld('t', 'Transaksi per hari', 1, r.sug.t, fmtX(r.sug.t, 1))}${fld('b', 'Basket size (Rp)', 1000, r.sug.b, rpF(r.sug.b))}${fld('u', 'UPT', 0.01, r.sug.u, fmtX(r.sug.u, 2))}
+          <div class="pc-f pc-res"><span>Proyeksi</span><b>${P ? rpF(P.p) + '/hari' : '–'}</b><small>${P ? 'ach bulan ' + fmtPct(P.a, 1) + (r.need && P.p < r.need ? ' · kurang ' + rpF(r.need - P.p) + '/hari' : ' · cukup ✓') : 'isi ketiga angka lalu simpan'}</small></div></div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn sm" id="pcFill">Pakai angka saran</button><button class="btn sm pri" id="pcSave">Simpan komitmen</button></div></section>`; })() : ''}
     <section class="card"><div class="card-h" style="flex-wrap:wrap;gap:8px"><div><h3>Saran corrective: angka harian untuk capai target bulan</h3><p class="small muted">GAP = butuh sales/hari − rata-rata sales/hari sekarang. Saran = kenaikan dibagi rata ke transaksi, basket & UPT dari rata-rata MTD (harga rata-rata per pcs tetap). Proyeksi = MTD + (transaksi × basket) × sisa hari.</p></div>
-      ${A ? `<div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="pcFill">Isi kolom kosong dengan saran</button><button class="btn sm pri" id="pcSave">Simpan komitmen</button></div>` : ''}</div>
+      ${anyEd && !formMode ? `<div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">${A && rows.some(r => r.cm && !r.cm.ok) ? `<button class="btn sm" id="pcOkAll">Setujui semua komitmen toko (${rows.filter(r => r.cm && !r.cm.ok).length})</button>` : ''}<button class="btn sm" id="pcFill">Isi kolom kosong dengan saran</button><button class="btn sm pri" id="pcSave">Simpan komitmen</button></div>` : ''}</div>
       <div class="gw-legend small"><span class="gw-c5">Kondisi MTD</span><span class="gw-c2">Kebutuhan & saran</span><span class="gw-c4">Komitmen toko</span><span class="gw-c1">Proyeksi</span></div>
       <div class="gw-colt pc-plan"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Toko</th>
         <th class="r gw-c5 gw-s">Target bulan</th><th class="r gw-c5">Sales MTD</th><th class="r gw-c5">Ach bulan</th><th class="r gw-c5">Sales/hari</th><th class="r gw-c5">Trx/hari</th><th class="r gw-c5">Basket</th><th class="r gw-c5">UPT</th>
         <th class="r gw-c2 gw-s">Butuh sales/hari</th><th class="r gw-c2">GAP sales/hari</th><th class="r gw-c2">Saran trx/hari</th><th class="r gw-c2">Saran basket</th><th class="r gw-c2">Saran UPT</th>
         <th class="r gw-c4 gw-s">Trx/hari</th><th class="r gw-c4">Basket</th><th class="r gw-c4">UPT</th>
         <th class="r gw-c1 gw-s">Sales/hari</th><th class="r gw-c1">Proyeksi ach</th></tr></thead><tbody>
-        ${rows.map(r => { const P = pAch(r); return `<tr><td><span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}${r.cm && r.cm.from ? ' · komitmen sejak ' + esc(fmtDateS(r.cm.from)) : ''}</span></td>
+        ${rows.map(r => { const P = pAch(r); return `<tr><td><span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}${r.cm && r.cm.from ? ' · sejak ' + esc(fmtDateS(r.cm.from)) : ''}</span>${r.cm ? `<span class="sub">${r.cm.by ? 'diisi ' + esc(r.cm.by) + ' · ' : ''}${r.cm.ok === false ? `<b style="color:#C2410C">menunggu persetujuan BM</b>${A ? ` <button class="btn sm" data-cmok="${esc(r.c)}" style="padding:1px 8px;min-height:0">Setujui</button>` : ''}` : '<b style="color:#15803D">disetujui</b>'}</span>` : (pcCanEdit(r.c) && !A ? '<span class="sub" style="color:#B91C1C">belum isi komitmen</span>' : '')}</td>
           <td class="r gw-c5 gw-s">${rpF(r.T)}</td><td class="r gw-c5">${rpF(r.mtd)}</td><td class="r gw-c5"><b style="${colA(r.cAch)}" title="vs target s/d tanggal: ${fmtPct(r.cAch, 1)}">${fmtPct(r.ach, 1)}</b><span class="sub">s/d tgl ${fmtPct(r.cAch, 0)}</span></td><td class="r gw-c5">${rpF(r.sDay)}</td><td class="r gw-c5">${fmtX(r.tDay, 1)}</td><td class="r gw-c5">${rpF(r.bs)}</td><td class="r gw-c5">${fmtX(r.upt, 2)}</td>
-          <td class="r gw-c2 gw-s"><b>${r.gap > 0 ? rpF(r.need) : '<span style="color:#15803D">tercapai</span>'}</b></td><td class="r gw-c2">${r.gap > 0 ? `<b style="color:#B91C1C">${rpF(r.need - r.sDay)}</b><span class="sub">+${fmtPct(r.sDay ? r.need / r.sDay - 1 : null, 0)} dari rata-rata</span>` : '–'}</td><td class="r gw-c2">${fmtX(r.sug.t, 1)}</td><td class="r gw-c2">${rpF(r.sug.b)}</td><td class="r gw-c2">${fmtX(r.sug.u, 2)}</td>
+          <td class="r gw-c2 gw-s"><b>${r.gap > 0 ? rpF(r.need) : '<span style="color:#15803D">tercapai</span>'}</b></td><td class="r gw-c2">${r.gap > 0 && r.need > r.sDay ? `<b style="color:#B91C1C">${rpF(r.need - r.sDay)}</b><span class="sub">+${fmtPct(r.sDay ? r.need / r.sDay - 1 : null, 0)} dari rata-rata</span>` : r.gap > 0 ? '<span style="color:#15803D">cukup, pertahankan</span>' : '–'}</td><td class="r gw-c2">${fmtX(r.sug.t, 1)}</td><td class="r gw-c2">${rpF(r.sug.b)}</td><td class="r gw-c2">${fmtX(r.sug.u, 2)}</td>
           <td class="r gw-c4 gw-s">${inp(r, 't', 1)}</td><td class="r gw-c4">${inp(r, 'b', 1000)}</td><td class="r gw-c4">${inp(r, 'u', 0.01)}</td>
           <td class="r gw-c1 gw-s">${P ? rpF(P.p) : '–'}${P && r.need && P.p < r.need ? '<span class="sub" style="color:#B91C1C">kurang ' + rpF(r.need - P.p) + '</span>' : ''}</td>
           <td class="r gw-c1">${P ? `<b style="${colA(P.a)}">${fmtPct(P.a, 1)}</b>${P.chk && Math.abs(P.chk - 1) > .1 ? `<span class="sub" style="color:#C2410C" title="basket = UPT × harga rata-rata per pcs">basket ${P.chk > 1 ? '>' : '<'} UPT × Rp ${fmtN(Math.round(r.asp / 1000))} rb</span>` : ''}` : '–'}</td></tr>`; }).join('')}
         </tbody></table></div></div>
-      <p class="small muted" style="margin:8px 0 0">Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi · basket ≈ UPT × harga rata-rata per pcs. ${A ? 'Komitmen bisa diisi sendiri; tanda oranye muncul kalau basket tidak sejalan dengan UPT. Komitmen berlaku untuk ' + esc(fmtMonth(m)) + ' dan dipantau di tab Monitoring komitmen harian.' : 'Komitmen diisi oleh admin/BM.'}</p></section>`;
+      <p class="small muted" style="margin:8px 0 0">Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi · basket ≈ UPT × harga rata-rata per pcs. ${anyEd ? (A ? 'Toko bisa mengisi komitmennya sendiri lewat akun toko (status menunggu persetujuan), BM bisa mengubah & menyetujui. ' : 'Isi komitmen toko Anda lalu klik Simpan; BM akan menyetujui. ') + 'Tanda oranye muncul kalau basket tidak sejalan dengan UPT. Komitmen berlaku untuk ' + esc(fmtMonth(m)) + ' dan dipantau di tab Monitoring komitmen harian.' : 'Komitmen diisi oleh akun toko masing-masing atau BM.'}</p></section>`;
 }
 function pcMonView(D, vk, sc) {
   const m = D.slice(0, 7), day = +D.slice(8), CM = pcCommit(m), S = pcStats(D, vk), U = App.ui, mt = ['t', 'b', 'u', 's'].includes(U.pcMt) ? U.pcMt : 't';
@@ -5156,7 +5174,7 @@ function pcMonView(D, vk, sc) {
       <div class="seg" style="margin-left:auto">${['t', 'b', 'u', 's'].map(k => `<button data-pcmt="${k}" class="${mt === k ? 'on' : ''}">${LBL[k].split(' (')[0]}</button>`).join('')}</div></div>
       <div class="gw-legend small"><b>${LBL[mt]}</b><span class="gw-c4">Ringkasan</span></div>
       <div class="gw-colt pc-mon"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Toko</th><th class="r gw-c4 gw-s">Komitmen</th><th class="r gw-c4">Hari capai</th><th class="r gw-c4">Trx</th><th class="r gw-c4">Basket</th><th class="r gw-c4">UPT</th>${days.map(d => `<th class="r pc-d">${+d.slice(8)}</th>`).join('')}</tr></thead><tbody>
-        ${rows.map(r => `<tr><td><span class="nm">${esc(r.name)}</span><span class="sub">sejak ${esc(fmtDateS(r.from))}</span></td><td class="r gw-c4 gw-s"><b>${fmt(cv(r.c, mt), mt)}</b></td>
+        ${rows.map(r => `<tr><td><span class="nm">${esc(r.name)}</span><span class="sub">sejak ${esc(fmtDateS(r.from))}${CM[r.c].ok === false ? ' · <b style="color:#C2410C">menunggu persetujuan</b>' : ''}</span></td><td class="r gw-c4 gw-s"><b>${fmt(cv(r.c, mt), mt)}</b></td>
           <td class="r gw-c4"><b style="${col(pc(r.ok[mt], r.act))}">${r.ok[mt]}/${r.act}</b></td>${['t', 'b', 'u'].map(k => `<td class="r gw-c4"><span style="${col(pc(r.ok[k], r.act))}">${r.ok[k]}/${r.act}</span></td>`).join('')}
           ${days.map(d => { const v = get(r.x.d[d], mt), pre = d < r.from, good = v != null && v >= cv(r.c, mt); return `<td class="r pc-d ${pre ? 'pre' : v == null ? 'no' : good ? 'ok' : 'bad'}">${fmt(v, mt)}</td>`; }).join('')}</tr>`).join('')}
         </tbody></table></div></div>
@@ -9382,16 +9400,18 @@ document.addEventListener('click', async e => {
   const jkc = t.closest('[data-jkc]'); if (jkc) { App.ui.jkCat = toggleML(App.ui.jkCat, jkc.dataset.jkc); render(); return; }
   const pcv = t.closest('[data-pcv]'); if (pcv) { App.ui.pcView = pcv.dataset.pcv; render(); return; }
   const pct = t.closest('[data-pct]'); if (pct) { App.ui.pcTab = pct.dataset.pct; render(); return; }
+  const cmok = t.closest('[data-cmok]') || (t.id === 'pcOkAll' ? t : null);
+  if (cmok && App.admin) { const m = (App.ui.pcDate || repLast()).slice(0, 7), CM = pcCommit(m), list = cmok.id === 'pcOkAll' ? Object.keys(CM).filter(c => CM[c].ok === false) : [cmok.dataset.cmok];
+    cmok.disabled = true; apiPost({ a: 'commit', m, approve: list }).then(r => { App.commits = r.commits || App.commits; toast(list.length + ' komitmen disetujui'); render(); }, e => { cmok.disabled = false; toast('Gagal: ' + errMsg(e)); }); return; }
   const pcmt = t.closest('[data-pcmt]'); if (pcmt) { App.ui.pcMt = pcmt.dataset.pcmt; render(); return; }
   if (t.id === 'pcFill' || t.id === 'pcSave') {
     const D = App.ui.pcDate, m = D.slice(0, 7), R = reportData(D, App.ui.rpVal || SET().defaultValue || 'g'), rows = pcPlanRows(D, R, App.ui.rpVal || SET().defaultValue || 'g');
     const cur = {}; document.querySelectorAll('[data-cm]').forEach(el => { const [c, k] = el.dataset.cm.split('|'); if (el.value !== '') (cur[c] || (cur[c] = {}))[k] = +el.value; });
-    if (t.id === 'pcFill') { for (const r of rows) { const o = cur[r.c] || (cur[r.c] = {}); if (o.t == null) o.t = Math.ceil(r.sug.t); if (o.b == null) o.b = Math.round(r.sug.b / 1000) * 1000; if (o.u == null) o.u = Math.round(r.sug.u * 100) / 100; }
+    if (t.id === 'pcFill') { for (const r of rows) { if (!pcCanEdit(r.c) || !document.querySelector(`[data-cm="${r.c}|t"]`)) continue; const o = cur[r.c] || (cur[r.c] = {}); if (o.t == null) o.t = Math.ceil(r.sug.t); if (o.b == null) o.b = Math.round(r.sug.b / 1000) * 1000; if (o.u == null) o.u = Math.round(r.sug.u * 100) / 100; }
       App.ui.pcDraft = { m, v: cur }; render(); toast('Kolom kosong diisi dengan saran. Cek lalu klik Simpan komitmen.'); return; }
-    const all = Object.assign({}, SET().commit || {}), old = all[m] || {}, nm = {}, today = todayISO(); let n = 0;
-    for (const c in cur) { const o = cur[c]; if (!(o.t > 0 && o.b > 0 && o.u > 0)) continue; const p = old[c], same = p && p.t === o.t && p.b === o.b && p.u === o.u; nm[c] = { t: o.t, b: o.b, u: o.u, from: same ? p.from : (today.slice(0, 7) === m ? today : today < m ? m + '-01' : (p && p.from) || m + '-01') }; n++; }
-    all[m] = nm; Object.keys(all).sort().slice(0, -12).forEach(k => delete all[k]);
-    App.ui.pcDraft = null; saveSettings({ commit: all }, `Komitmen ${n} toko untuk ${fmtMonth(m)} disimpan`); return;
+    for (const c in cur) if (!pcCanEdit(c) || !(cur[c].t > 0 && cur[c].b > 0 && cur[c].u > 0)) delete cur[c];
+    if (!Object.keys(cur).length) { toast('Isi transaksi/hari, basket & UPT dulu (semua harus lebih dari 0).'); return; }
+    t.disabled = true; apiPost({ a: 'commit', m, rows: cur }).then(r => { App.commits = r.commits || App.commits; App.ui.pcDraft = null; toast(`Komitmen ${Object.keys(cur).length} toko untuk ${fmtMonth(m)} disimpan${App.admin ? '' : ' · menunggu persetujuan BM'}`); render(); }, e => { t.disabled = false; toast('Gagal menyimpan: ' + errMsg(e)); }); return;
   }
   const pcm = t.closest('[data-pcm]'); if (pcm) { App.ui.pcMode = pcm.dataset.pcm; render(); return; }
   const pcg = t.closest('[data-pcgo]'); if (pcg) { App.ui.pcView = 'store'; App.ui.pcStore = pcg.dataset.pcgo; render(); window.scrollTo(0, 0); return; }

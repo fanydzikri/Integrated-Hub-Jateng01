@@ -5101,7 +5101,7 @@ function pcStats(D, vk) {
 }
 const pcCommit = m => Object.assign({}, ((SET().commit || {})[m]) || {}, ((App.commits || {})[m]) || {});
 /* admin/BM boleh isi semua toko; akun toko hanya tokonya sendiri */
-const pcCanEdit = c => App.admin || ((App.user || {}).role === 'toko' && String((App.user || {}).store) === String(c));
+const pcCanEdit = c => { const u = App.user || {}; if (App.admin) return true; if (!u.role) return false; return u.role === 'toko' ? !!u.store && String(u.store) === String(c) : true; };
 function pcPlanRows(D, R, vk) {
   const m = D.slice(0, 7), day = +D.slice(8), rem = dim(m) - day, S = pcStats(D, vk), CM = pcCommit(m);
   return R.rows.filter(r => r.T).map(r => {
@@ -5153,7 +5153,7 @@ function pcPlanView(D, R, vk, sc) {
           <td class="r gw-c1 gw-s">${P ? rpF(P.p) : '–'}${P && r.need && P.p < r.need ? '<span class="sub" style="color:#B91C1C">kurang ' + rpF(r.need - P.p) + '</span>' : ''}</td>
           <td class="r gw-c1">${P ? `<b style="${colA(P.a)}">${fmtPct(P.a, 1)}</b>${P.chk && Math.abs(P.chk - 1) > .1 ? `<span class="sub" style="color:#C2410C" title="basket = UPT × harga rata-rata per pcs">basket ${P.chk > 1 ? '>' : '<'} UPT × Rp ${fmtN(Math.round(r.asp / 1000))} rb</span>` : ''}` : '–'}</td></tr>`; }).join('')}
         </tbody></table></div></div>
-      <p class="small muted" style="margin:8px 0 0">Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi · basket ≈ UPT × harga rata-rata per pcs. ${anyEd ? (A ? 'Toko bisa mengisi komitmennya sendiri lewat akun toko (status menunggu persetujuan), BM bisa mengubah & menyetujui. ' : 'Isi komitmen toko Anda lalu klik Simpan; BM akan menyetujui. ') + 'Tanda oranye muncul kalau basket tidak sejalan dengan UPT. Komitmen berlaku untuk ' + esc(fmtMonth(m)) + ' dan dipantau di tab Monitoring komitmen harian.' : 'Komitmen diisi oleh akun toko masing-masing atau BM.'}</p></section>`;
+      <p class="small muted" style="margin:8px 0 0">Basket size = sales ÷ transaksi · UPT = qty (tanpa paper bag) ÷ transaksi · basket ≈ UPT × harga rata-rata per pcs. ${anyEd ? (A ? 'Semua akun bisa mengisi komitmen (akun toko hanya tokonya sendiri; statusnya menunggu persetujuan), BM bisa mengubah & menyetujui. ' : ((App.user || {}).role === 'toko' ? 'Isi komitmen toko Anda' : 'Isi komitmen toko yang diinginkan (kolom yang kosong boleh dibiarkan)') + ' lalu klik Simpan; BM akan menyetujui. ') + 'Tanda oranye muncul kalau basket tidak sejalan dengan UPT. Komitmen berlaku untuk ' + esc(fmtMonth(m)) + ' dan dipantau di tab Monitoring komitmen harian.' : 'Silakan login untuk mengisi komitmen.'}</p></section>`;
 }
 function pcMonView(D, vk, sc) {
   const m = D.slice(0, 7), day = +D.slice(8), CM = pcCommit(m), S = pcStats(D, vk), U = App.ui, mt = ['t', 'b', 'u', 's'].includes(U.pcMt) ? U.pcMt : 't';

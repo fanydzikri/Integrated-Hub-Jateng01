@@ -5101,6 +5101,7 @@ function pcStats(D, vk) {
 }
 const pcCommit = m => Object.assign({}, ((SET().commit || {})[m]) || {}, ((App.commits || {})[m]) || {});
 /* admin/BM boleh isi semua toko; akun toko hanya tokonya sendiri */
+const cmOk = o => !!o && ['t', 'b', 'u'].every(k => o[k] != null && isFinite(o[k]) && o[k] >= 0);
 const pcCanEdit = c => { const u = App.user || {}; if (App.admin) return true; if (!u.role) return false; return u.role === 'toko' ? !!u.store && String(u.store) === String(c) : true; };
 function pcPlanRows(D, R, vk) {
   const m = D.slice(0, 7), day = +D.slice(8), rem = dim(m) - day, S = pcStats(D, vk), CM = pcCommit(m);
@@ -9408,7 +9409,7 @@ document.addEventListener('click', async e => {
     const cur = {}; document.querySelectorAll('[data-cm]').forEach(el => { const [cc, k] = el.dataset.cm.split('|'); if (el.value !== '') (cur[cc] || (cur[cc] = {}))[k] = +el.value; });
     if (cmf.dataset.cmfill != null) { const r = pcPlanRows(D, reportData(D, vk), vk).find(x => x.c === c); if (r) { const o = cur[c] || (cur[c] = {}); if (o.t == null) o.t = Math.ceil(r.sug.t); if (o.b == null) o.b = Math.round(r.sug.b / 1000) * 1000; if (o.u == null) o.u = Math.round(r.sug.u * 100) / 100; }
       App.ui.pcDraft = { m, v: cur }; render(); toast('Angka saran diisi untuk ' + sName(c) + '. Cek lalu klik Kirim komitmen.'); return; }
-    const o = cur[c]; if (!pcCanEdit(c) || !o || !(o.t > 0 && o.b > 0 && o.u > 0)) { toast('Isi transaksi/hari, basket & UPT ' + sName(c) + ' dulu (semua harus lebih dari 0).'); return; }
+    const o = cur[c]; if (!pcCanEdit(c) || !cmOk(o)) { toast('Isi transaksi/hari, basket & UPT ' + sName(c) + ' dulu (boleh 0 kalau toko tutup).'); return; }
     cmf.disabled = true; apiPost({ a: 'commit', m, rows: { [c]: o } }).then(r => { App.commits = r.commits || App.commits; delete cur[c]; App.ui.pcDraft = { m, v: cur }; toast('Komitmen ' + sName(c) + ' terkirim · menunggu persetujuan BM'); render(); }, e => { cmf.disabled = false; toast('Gagal mengirim: ' + errMsg(e)); }); return; }
   const pcmt = t.closest('[data-pcmt]'); if (pcmt) { App.ui.pcMt = pcmt.dataset.pcmt; render(); return; }
   if (t.id === 'pcFill' || t.id === 'pcSave') {
@@ -9416,8 +9417,8 @@ document.addEventListener('click', async e => {
     const cur = {}; document.querySelectorAll('[data-cm]').forEach(el => { const [c, k] = el.dataset.cm.split('|'); if (el.value !== '') (cur[c] || (cur[c] = {}))[k] = +el.value; });
     if (t.id === 'pcFill') { for (const r of rows) { if (!pcCanEdit(r.c) || !document.querySelector(`[data-cm="${r.c}|t"]`)) continue; const o = cur[r.c] || (cur[r.c] = {}); if (o.t == null) o.t = Math.ceil(r.sug.t); if (o.b == null) o.b = Math.round(r.sug.b / 1000) * 1000; if (o.u == null) o.u = Math.round(r.sug.u * 100) / 100; }
       App.ui.pcDraft = { m, v: cur }; render(); toast('Kolom kosong diisi dengan saran. Cek lalu klik Simpan komitmen.'); return; }
-    for (const c in cur) if (!pcCanEdit(c) || !(cur[c].t > 0 && cur[c].b > 0 && cur[c].u > 0)) delete cur[c];
-    if (!Object.keys(cur).length) { toast('Isi transaksi/hari, basket & UPT dulu (semua harus lebih dari 0).'); return; }
+    for (const c in cur) if (!pcCanEdit(c) || !cmOk(cur[c])) delete cur[c];
+    if (!Object.keys(cur).length) { toast('Isi transaksi/hari, basket & UPT dulu (boleh 0 kalau toko tutup).'); return; }
     t.disabled = true; apiPost({ a: 'commit', m, rows: cur }).then(r => { App.commits = r.commits || App.commits; App.ui.pcDraft = null; toast(`Komitmen ${Object.keys(cur).length} toko untuk ${fmtMonth(m)} disimpan${App.admin ? '' : ' · menunggu persetujuan BM'}`); render(); }, e => { t.disabled = false; toast('Gagal menyimpan: ' + errMsg(e)); }); return;
   }
   const pcm = t.closest('[data-pcm]'); if (pcm) { App.ui.pcMode = pcm.dataset.pcm; render(); return; }

@@ -1202,6 +1202,7 @@ body.shot .pc-tabs{display:none!important}
   </div>
 </header>
 <section class="phead"><div class="wrap">
+  <button class="tb-ic ph-shot" id="phShot" type="button" title="Screenshot halaman" aria-label="Screenshot" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
   <div><h1 id="pageTitle">Integrated Hub Jateng 01</h1><p id="pageSub"></p><div class="asof-row" id="asof"></div></div>
   <div class="period" id="periodBox"></div>
 </div></section>
@@ -2852,7 +2853,7 @@ function sbRender() {
     <div class="sb-cr">Website ini dikelola oleh<b>Fany Dzikri Hakim</b></div>`;
   /* top bar: judul untuk HP + tombol ikon */
   const tt = $('#tbTitle'); if (tt) tt.textContent = ($('#pageTitle') || {}).textContent || 'Integrated Hub';
-  const shot = $('#tbShot'); if (shot) shot.hidden = ['admin', 'settings', 'home'].includes(App.page) || typeof shotOn !== 'function';
+  const shot = $('#tbShot'), noShot = ['admin', 'settings', 'home'].includes(App.page) || typeof shotOn !== 'function'; if (shot) shot.hidden = noShot; const ps = $('#phShot'); if (ps) ps.hidden = noShot; document.body.classList.toggle('has-phshot', !noShot);
   const rb = $('#reloadBtn'); if (rb && !rb.querySelector('svg')) rb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SBI.refresh}</svg><span class="t"> Muat ulang</span>`;
   const lb = $('#logoutBtn'); if (lb && !lb.querySelector('svg')) lb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SBI.logout}</svg><span class="t">Keluar</span>`;
 }
@@ -2863,7 +2864,7 @@ document.addEventListener('click', e => {
   if (t.closest('#sbScrim')) { sbClose(); return; }
   const g = t.closest('[data-sbg]'); if (g) { const k = g.dataset.sbg, el = g.parentElement, open = !el.classList.contains('open'); App.ui.sbG = Object.assign({}, App.ui.sbG, { [k]: open }); el.classList.toggle('open', open); g.setAttribute('aria-expanded', open); const b = g.querySelector('.sb-bd'); if (b) b.hidden = open; return; }
   if (t.closest('[data-sbout]')) { doLogout(); return; }
-  if (t.closest('#tbShot')) { if (typeof shotOn === 'function') shotOn(); return; }
+  if (t.closest('#tbShot') || t.closest('#phShot')) { if (typeof shotOn === 'function') shotOn(); return; }
   if (t.closest('.sb [data-menu], .sb [data-go], .sb [data-menupal]')) { App.ui.sbG = {}; App._sbScrolled = null; setTimeout(sbClose, 0); }
 }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') sbClose(); if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && App.user) { e.preventDefault(); sbClose(); openMenuPal(); } });
@@ -3337,6 +3338,20 @@ async function exportReport() {
 /* ================= halaman: Sales Trend ================= */
 const DOW = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'], DOW_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const dowOf = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+/* grafik garis satu variabel dengan skala menyesuaikan data (tidak mulai dari 0) supaya naik-turun harian terlihat jelas */
+function mkTrendLine(canvas, labels, data, avg, lbl, color, fmt) {
+  if (typeof Chart === 'undefined' || !canvas) return;
+  const ink = css('--muted'), grid = css('--line'), v = data.filter(x => x != null);
+  const lo = v.length ? Math.min(...v, avg != null ? avg : Infinity) : 0, hi = v.length ? Math.max(...v, avg != null ? avg : -Infinity) : 1, pd = (hi - lo) * .15 || Math.abs(hi) * .05 || 1;
+  App.charts.push(new Chart(canvas, { type: 'line',
+    data: { labels, datasets: [
+      { label: lbl, data, borderColor: color, backgroundColor: color + '22', fill: 'start', tension: .2, cubicInterpolationMode: 'monotone', pointRadius: 3.5, pointHoverRadius: 5, pointBackgroundColor: color, borderWidth: 2.5, spanGaps: true },
+      { label: 'Rata-rata', data: labels.map(() => avg), borderColor: '#94A3B8', borderDash: [6, 5], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, fill: false }] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmt(c.parsed.y) } } },
+      scales: { x: { ticks: { color: ink, maxRotation: 0, autoSkip: true }, grid: { display: false } },
+        y: { min: Math.max(0, lo - pd), max: hi + pd, ticks: { color: ink, maxTicksLimit: 5, callback: x => fmt(x) }, grid: { color: grid } } } } }));
+}
 function mkDual(canvas, labels, bar, line, barLbl, lineLbl, barFmt, lineFmt) {
   if (typeof Chart === 'undefined') return;
   const ink = css('--muted'), grid = css('--line');
@@ -3409,12 +3424,21 @@ function pageTrend(view) {
         return `<div class="heat-wrap"><table class="heat"><thead><tr><th></th>${hz.map(h => `<th>${pad(h)}</th>`).join('')}</tr></thead><tbody>
       ${dz.map(w => `<tr><th class="d">${DOW[w]}</th>${hz.map(h => { const v = hv(w, h); const a = hmMax ? v / hmMax : 0; return `<td title="${DOW[w]} ${pad(h)}.00: ${fmtX(v, 1)} trx/hari" style="background:rgba(15,49,146,${(a * .9).toFixed(2)});color:${a > .5 ? '#fff' : 'var(--ink)'}">${v ? fmtX(v, v < 10 ? 1 : 0) : ''}</td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div>${skip.length ? `<p class="small muted" style="margin:6px 0 0">${esc(skip.join(' & '))}: belum ada transaksi di periode ini.</p>` : ''}`; })()}</section>
-    <section class="card"><div class="card-h"><h3>UPT & basket size harian${st ? ' · ' + esc(sName(st)) : ' · semua toko'}</h3><p class="small muted">pilih toko di atas untuk melihat per toko</p></div><div class="chart-box"><canvas id="cUpt"></canvas></div></section>
+    <section class="card"><div class="card-h"><h3>Transaksi, basket size & UPT harian${st ? ' · ' + esc(sName(st)) : ' · semua toko'}</h3><p class="small muted">skala tiap grafik menyesuaikan naik-turunnya · garis putus-putus = rata-rata · pilih toko di atas untuk melihat per toko</p></div>
+      <div class="tr3"><div><p class="tr3-h"><b>Transaksi per hari</b><span id="trAvgN"></span></p><div class="chart-box tr3-c"><canvas id="cTrxD"></canvas></div></div>
+      <div><p class="tr3-h"><b>Basket size</b><span id="trAvgB"></span></p><div class="chart-box tr3-c"><canvas id="cBsD"></canvas></div></div>
+      <div><p class="tr3-h"><b>UPT</b><span id="trAvgU"></span></p><div class="chart-box tr3-c"><canvas id="cUptD"></canvas></div></div></div></section>
     <section class="card"><div class="card-h"><h3>Per toko</h3><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><p class="small muted" style="margin:0">klik toko untuk melihat grafiknya</p><button class="btn sm" id="trXls">Download Excel</button></div></div><div id="tdT"></div></section>
   </div>`;
   mkDual($('#cHour'), hours.map(h => pad(h) + '.00'), hours.map(h => (H.get(h) || {}).n || 0), hours.map(h => (H.get(h) || {}).v || 0), 'Transaksi', VLL(), v => fmtN(v), v => fmtRpS(v));
   mkDual($('#cDow'), DOW_ORDER.map(w => DOW[w]), DOW_ORDER.map(w => Dw.get(w) ? Dw.get(w).n / (dCount.get(w) || 1) : null), DOW_ORDER.map(w => Dw.get(w) ? Dw.get(w).v / (dCount.get(w) || 1) : null), 'Rata-rata transaksi', 'Rata-rata ' + VLL().toLowerCase(), v => fmtX(v, 0), v => fmtRpS(v));
-  mkDual($('#cUpt'), dl.map(fmtDateS), dl.map(d => { const x = Dd.get(d); return x && x.n ? x.v / x.n : null; }), dl.map(d => { const x = Dd.get(d); return x && x.n ? x.q / x.n : null; }), 'Basket size', 'UPT', v => fmtRpS(v), v => fmtX(v, 2));
+  { const lb = dl.map(fmtDateS), g = f => dl.map(d => { const x = Dd.get(d); return x && x.n ? f(x) : null; });
+    const sN = g(x => x.n), sB = g(x => x.v / x.n), sU = g(x => x.q / x.n), av = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null; };
+    const aN = av(sN), aB = tot.n ? tot.v / tot.n : av(sB), aU = tot.n ? tot.q / tot.n : av(sU);
+    $('#trAvgN').textContent = 'rata-rata ' + fmtX(aN, 1) + ' / hari'; $('#trAvgB').textContent = 'rata-rata ' + fmtRp(Math.round(aB || 0)); $('#trAvgU').textContent = 'rata-rata ' + fmtX(aU, 2);
+    mkTrendLine($('#cTrxD'), lb, sN, aN, 'Transaksi', '#0F3192', v => fmtX(v, 0));
+    mkTrendLine($('#cBsD'), lb, sB, aB, 'Basket size', '#13806F', v => fmtRpS(v));
+    mkTrendLine($('#cUptD'), lb, sU, aU, 'UPT', '#E46636', v => fmtX(v, 2)); }
   App.ui.trLast = { srows, R, st, hours, H, Dw, dCount };
   $('#tdT').innerHTML = tbl('trendT', { rows: srows, sort: { k: 'v', dir: 'desc' }, limit: 40, onRow: r => { App.ui.tdStore = r.c; render(); window.scrollTo(0, 0); }, cols: [
     { k: 'name', label: 'Toko', h: r => `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.c)}</span>` },
@@ -9758,6 +9782,20 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 .ess-tr{display:flex;gap:10px;align-items:flex-end;height:190px;padding:6px 0}.ess-tr .c{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;min-width:0}.ess-tr .v{font-size:12px;font-weight:800}
 .ess-tr .b{flex:1;width:100%;max-width:56px;background:#EEF2FB;border-radius:8px;display:flex;align-items:flex-end;overflow:hidden}.ess-tr .b i{display:block;width:100%;border-radius:8px 8px 0 0}.ess-tr .d{font-size:12px;color:#6B7280}.ess-tr .s{font-size:11.5px;font-weight:700;color:#4F46E5}.ess-tr .sel .d{font-weight:800;color:#0F3192}
 mark{background:#FFE08A;color:inherit;font-weight:700;padding:0 3px;border-radius:4px}
+
+/* tombol screenshot versi HP: di pojok kanan judul halaman (topbar HP sudah penuh) */
+.ph-shot{display:none!important}
+@media (max-width:640px){
+  .phead .wrap{position:relative}
+  .ph-shot:not([hidden]){display:grid!important;position:absolute;top:12px;right:12px;width:36px!important;height:36px!important;border-radius:11px!important;background:#fff;z-index:2}
+  body.has-phshot .phead h1,body.has-phshot .phead #pageSub{padding-right:44px}
+}
+body.shot .ph-shot{display:none!important}
+
+.tr3{display:grid;grid-template-columns:1fr;gap:14px}
+.tr3-h{display:flex;justify-content:space-between;gap:8px;margin:0 0 4px;font-size:13px}.tr3-h span{color:var(--muted);font-size:12px}
+.chart-box.tr3-c{height:220px}
+body.shot .chart-box.tr3-c{height:190px!important}
 </style>
 <script>
 /* ================= ESS Self Assessment — sisi admin / Store Head (RA mengisi lewat ess.html tanpa login) ================= */
